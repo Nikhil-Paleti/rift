@@ -13,7 +13,7 @@ case "$*" in
   "repo view"*) cat "$d/repo.json" ;;
   *ReviewThread*) cat "$d/resolve.json" ;;
   *PRSearch*) cat "$d/list.json" ;;
-  *graphql*) cat "$d/pr.json" ;;
+  *graphql*) if [ -f "$d/slow" ]; then sleep 2; fi; cat "$d/pr.json" ;;
   *"/reviews"*)
     if [ -f "$d/review-fail" ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
     echo '{"id": 1}' ;;
@@ -485,6 +485,71 @@ return {
       H.contains(log, "id=T1")
       H.contains(H.notes, "thread resolved")
       H.contains(virt_text(api.nvim_win_get_buf(v.wins.right)), "✓ resolved · alice")
+      reset_gh()
+    end,
+  },
+  {
+    "a reply or resolve shows at once, and the PR is fetched again behind it",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      local pr, util = require("rift.pr"), require("rift.util")
+      local buf = api.nvim_win_get_buf(v.wins.right)
+      local function on_t1()
+        api.nvim_set_current_win(v.wins.right)
+        api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
+      end
+      local function noted(note)
+        for _, n in ipairs(H.notes) do
+          if n:find(note, 1, true) then
+            return true
+          end
+        end
+      end
+      -- GitHub takes 2s to send the whole PR back, as on a big PR.
+      H.write(d, "slow", "")
+      on_t1()
+      H.keys("r")
+      local c = pr.composer
+      assert(c, "no reply editor open")
+      vim.cmd("stopinsert")
+      api.nvim_buf_set_lines(c.buf, 0, -1, false, { "Spec says 2" })
+      c.submit()
+      assert(vim.wait(5000, function()
+        return pr.composer == nil and noted("replied")
+      end, 10), "the reply editor didn't close\nnotes: " .. table.concat(H.notes, " | "))
+      local shown = virt_text(buf)
+      H.contains(shown, "Spec says 2")
+      H.contains(shown, "nikhil")
+      assert(util.pending > 0, "the PR should still be fetching behind the reply")
+      -- By the time that fetch answers, GitHub has the reply too.
+      write_pr(d, dir, {
+        threads = {
+          thread("T1", { path = "src/app.lua", line = 3, comments = { comment("C1", 101, "alice", "Why 2 and not 3?"), comment("C9", 109, "nikhil", "Spec says 2") } }),
+        },
+      })
+      H.settle()
+      H.contains(virt_text(buf), "Spec says 2")
+      H.contains(calls(d), "graphql")
+
+      -- Resolve flips the thread at once too.
+      on_t1()
+      pr.run("resolve")
+      assert(vim.wait(5000, function()
+        return noted("thread resolved")
+      end, 10), "no resolve note\nnotes: " .. table.concat(H.notes, " | "))
+      H.contains(virt_text(buf), "✓ resolved · alice")
+      assert(util.pending > 0, "the PR should still be fetching behind the resolve")
+      write_pr(d, dir, {
+        threads = {
+          thread("T1", { path = "src/app.lua", line = 3, resolved = true, comments = { comment("C1", 101, "alice", "Why 2 and not 3?"), comment("C9", 109, "nikhil", "Spec says 2") } }),
+        },
+      })
+      H.settle()
+      H.contains(virt_text(buf), "✓ resolved · alice")
+      H.sh(d, "rm -f slow")
       reset_gh()
     end,
   },

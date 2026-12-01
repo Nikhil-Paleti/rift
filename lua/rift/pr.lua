@@ -643,9 +643,16 @@ function M.redecorate(v)
   v:render()
 end
 
---- Fetch the PR again (threads, title, new commits).
+--- Fetch the PR again (threads, title, new commits). When a newer fetch
+--- starts before this one answers, this one's answer is dropped: it may
+--- predate a reply or resolve shown in the meantime.
 local function reload(v, st)
+  st.reloads = (st.reloads or 0) + 1
+  local seq = st.reloads
   local p, err = gh.pr(st.git.root, st.repo, st.number)
+  if st.reloads ~= seq then
+    return true
+  end
   if not p then
     util.warn(err)
     return false
@@ -679,6 +686,12 @@ local function reload(v, st)
     M.refresh_conversation(st)
   end
   return true
+end
+
+--- Fetch the PR again without waiting for it: a reply or resolve already
+--- shows, and this catches up with the rest of what GitHub has.
+local function reload_later(v, st)
+  util.spawn(reload, v, st)
 end
 
 --- R in a PR: fetch the PR again, then refresh the diff.
@@ -892,6 +905,16 @@ local function comment(v, sel)
   })
 end
 
+--- `t` as it is in the PR now: a fetch since may have replaced the threads.
+local function current(st, t)
+  for _, x in ipairs(st.threads or {}) do
+    if x.id == t.id then
+      return x
+    end
+  end
+  return t
+end
+
 local function reply(v)
   local st, why = reviewing(v)
   if not st then
@@ -913,8 +936,22 @@ local function reply(v)
         util.warn("GitHub didn't take the reply: " .. err)
         return false
       end
-      reload(v, st)
+      -- Show the reply from GitHub's answer now; fetching the whole PR again
+      -- can take a while on a big one, so that runs after the editor closes.
+      local user = type(res.user) == "table" and res.user.login or nil
+      local cur = current(st, t)
+      cur.comments[#cur.comments + 1] = {
+        id = res.node_id,
+        db = res.id,
+        body = type(res.body) == "string" and res.body or text,
+        author = user or st.viewer or "you",
+        created = res.created_at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
+      }
+      if M.state(v) == st then
+        M.redecorate(v)
+      end
       util.notify("replied")
+      reload_later(v, st)
       return true
     end,
   })
@@ -930,13 +967,19 @@ local function resolve(v)
   if not t then
     return util.notify("no review thread on this line: ]t goes to the next one")
   end
+  local want = not t.resolved
   util.spawn(function()
-    local res, err = gh.set_resolved(st.git.root, st.repo, t.id, not t.resolved)
+    local res, err = gh.set_resolved(st.git.root, st.repo, t.id, want)
     if not res then
-      return util.warn(("couldn't %s the thread: %s"):format(t.resolved and "reopen" or "resolve", err))
+      return util.warn(("couldn't %s the thread: %s"):format(want and "resolve" or "reopen", err))
     end
-    reload(v, st)
-    util.notify(t.resolved and "thread reopened" or "thread resolved")
+    -- Flip it here now, and fetch the PR again in the background.
+    current(st, t).resolved = want
+    if M.state(v) == st then
+      M.redecorate(v)
+    end
+    util.notify(want and "thread resolved" or "thread reopened")
+    reload_later(v, st)
   end)
 end
 
