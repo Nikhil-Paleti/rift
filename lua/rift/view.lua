@@ -1157,6 +1157,12 @@ end
 function View:toggle_panel()
   local win = self.wins.panel
   if win and api.nvim_win_is_valid(win) then
+    -- With no file open the panel is all there is: hiding it would leave two
+    -- empty panes.
+    local right = self.wins.right
+    if not (right and api.nvim_win_is_valid(right)) or api.nvim_win_get_buf(right) == self.placeholder.right then
+      return util.notify("no file open, so the panel stays")
+    end
     self.toggling_panel = true
     api.nvim_win_close(win, true)
     self.toggling_panel = false
