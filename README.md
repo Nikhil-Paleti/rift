@@ -26,7 +26,11 @@ history) opens in the same screen: a file panel, the old side, and your side.
   theirs. `co` `ct` `cb` `c0` take a side per conflict, `]x` moves on, `gr` marks
   the file resolved, and resolving the last one continues a git rebase. jj
   conflicts work the same, on `@` or any conflicted change (`X` in the graph).
+- A reorder plan (`P` in the graph): the branch as a todo list with pick,
+  reword, edit, squash, fixup and drop, a live preview of the history it makes,
+  and one `:w` to apply it (one rebase in git, one undoable go in jj).
 - `1` `2` `3` `4` move between status, graph, branches and stash from any of them.
+- A `rift` shell command opens Neovim straight into any view, like `lazygit` does.
 - Everything runs async through `vim.system`, so big repos never block the editor.
   Push and fetch run in the background with a spinner.
 - Colors come from your colorscheme (`Added`, `Removed`, `Diff*`, `Directory`, …).
@@ -73,6 +77,31 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
 is a direct diff.
+
+## The `rift` command
+
+`bin/rift` opens Neovim straight into rift from your shell, so it can take
+lazygit's place in a terminal or a tmux binding. Put it on your PATH:
+
+```sh
+ln -s ~/.local/share/nvim/lazy/rift/bin/rift ~/.local/bin/rift   # lazy.nvim's copy
+```
+
+| Shell | Opens |
+| --- | --- |
+| `rift` | the status view |
+| `rift log [revs]` | the commit graph (or a revset / range) |
+| `rift branches` | branches and remotes |
+| `rift stash` | stashes (git) or the op log (jj) |
+| `rift pick` | the picker |
+| `rift history [file]` | a file's history |
+| `rift main...` / `rift @-` / `rift A..B` | a diff of that revision or range |
+| `rift -C ~/src/repo log` | run in another directory |
+
+It uses your own Neovim config, so rift loads wherever your plugin manager put
+it, and falls back to the repo the script lives in. Closing the last rift view
+quits Neovim. `RIFT_NVIM` picks the editor command, and anything after `--`
+goes to `nvim` as is.
 
 ## Keys
 
@@ -175,13 +204,13 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `<CR>` `o` | open the commit's diff (or the file under the cursor in the preview) |
 | `e` | edit this commit |
 | `C` `A` | finish / abort the edit |
-| `d` | reword (git) or describe (jj) it |
+| `d` `w` | reword (git) or describe (jj) it |
 | `s` | squash it into its parent, keeping the parent's message |
 | `x` | drop (git) or abandon (jj) it, after asking |
 | `r` | rebase it and what's above it onto a branch you pick |
 | `b` | git: new branch here · jj: set a bookmark here |
 | `S` | jj: split it (makes it `@` and opens the status view) |
-| `P` | the reorder plan for the whole branch |
+| `P` | the reorder plan for the whole branch, starting on this commit |
 | `n` | jj: new change on top of this one |
 | `X` | jj: resolve this commit's conflicts in a new change on top |
 | `u` | undo: jj's last operation (a whole plan at once), or git's last change to the branch from its reflog, after asking |
@@ -191,11 +220,25 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `.` | menu of actions |
 | `y` | copy the commit id |
 
-The reorder plan lists the branch newest first, like the graph. Move lines
-(`dd` `p`, or `<C-j>` `<C-k>`), start a line with `pick`, `drop` or `fixup`
-(`gp` `gd` `gf`), and `:w` applies it in one step: one interactive rebase in
-git, or a few jj operations that `u` undoes together. `fixup` folds a commit
-into the one below it and keeps that one's message; a deleted line is dropped.
+`r` is always rebase. Reword lives on `d` (jj's word, describe) and on `w`, so
+neither steals the other's key.
+
+The reorder plan lists the branch newest first, like the graph, with a preview
+of the resulting history beside it that updates as you type. Move lines (`J`
+`K`, `<C-j>` `<C-k>`, or `dd` `p`) and start each with a verb, or set it with
+`gp` `gr` `ge` `gs` `gf` `gd`:
+
+| Verb | Does |
+| --- | --- |
+| `pick` | keep the commit |
+| `reword` | new message: edit the subject right on its line (the body stays), or leave it and an editor opens for the whole message on `:w` |
+| `edit` | git: the rebase stops there, `C` carries on · jj: the change becomes `@` (one per plan) |
+| `squash` | fold into the commit below, joining both messages |
+| `fixup` | fold into the commit below, keeping its message |
+| `drop` | remove it (deleting the line does the same) |
+
+`:w` applies it in one step: one interactive rebase in git, or a few jj
+operations that `u` undoes together.
 
 In the diff windows: `<Tab>`, `<S-Tab>`, `]r`, `[r`, `<leader>e` (focus panel),
 `<leader>b` (show / hide panel), `<leader>p` (pick), `g?` (help). Your own
@@ -246,6 +289,6 @@ The tests build real temporary git and jj repos and drive rift headlessly.
 ## Status
 
 Everything in the lazygit-replacement design is built: status, staging and
-the commit editor, the graph with commit actions and the reorder plan,
-branches with push, fetch and pull, stashes and the jj op log, and conflict
-resolution.
+the commit editor, the graph with commit actions, the reorder plan with every
+verb and its preview, branches with push, fetch and pull, stashes and the jj
+op log, conflict resolution, and the `rift` shell command.

@@ -865,7 +865,7 @@ function Log:menu()
     end)
   end
   local rw = require("rift.rewrite")
-  add("d", a.kind == "jj" and "describe it" or "reword it", function()
+  add("d w", a.kind == "jj" and "describe it" or "reword it", function()
     rw.reword(a, c, self.win)
   end)
   if not c.base then

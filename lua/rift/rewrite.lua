@@ -55,13 +55,19 @@ local function git_subject(a, id)
 end
 
 --- Run an interactive rebase from `base` with our own todo (oldest first).
-local function git_rebase(a, base, todo, what)
+--- With opts.edit, stopping at an `edit` line is fine: it returns "stopped".
+local function git_rebase(a, base, todo, what, opts)
   local file = tmpfile(todo)
   local res = a:run({ "rebase", "--interactive", "--autostash", base or "--root" }, {
     env = { GIT_SEQUENCE_EDITOR = "cp " .. vim.fn.shellescape(file), GIT_EDITOR = "true" },
   })
   vim.fn.delete(file)
   local st = ops.state(a)
+  if st and st.editing and opts and opts.edit then
+    local t = st.target or {}
+    util.notify(("%s stopped at %s %s to edit: change files, then C amends and carries on, A aborts"):format(what, t.short or "", t.subject or ""))
+    return "stopped"
+  end
   if st then
     if st.conflicts and st.conflicts > 0 then
       util.warn(("%s stopped on %d conflicted %s: resolve and stage, then C; A aborts"):format(what, st.conflicts, st.conflicts == 1 and "file" or "files"))

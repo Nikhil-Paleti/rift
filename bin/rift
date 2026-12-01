@@ -1,0 +1,85 @@
+#!/bin/sh
+# rift: open Neovim straight into rift, from any shell.
+#
+#   rift                 status of your changes (stage, commit, squash, split)
+#   rift log [revs]      the commit graph from the merge base (or a revset / range)
+#   rift branches        branches and remotes: push, fetch, pull
+#   rift stash           stashes (git) or the operation log (jj)
+#   rift pick            pick what to compare
+#   rift history [file]  history of a file
+#   rift <rev>           diff a revision or range: main, @-, HEAD~3..HEAD, A...B
+#
+# Options: -C <dir> runs in <dir>; everything after -- goes to nvim as is.
+# RIFT_NVIM picks the editor command (default: nvim).
+#
+# rift uses your own nvim config, so it opens the plugin wherever your plugin
+# manager put it. If your config doesn't load rift, it loads it from the
+# repo this script lives in. Closing the last rift view quits nvim.
+set -eu
+
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# The repo this script lives in, following symlinks (e.g. ~/.local/bin/rift).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+
+cmd=""
+args=""
+dir=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help | help)
+      usage
+      exit 0
+      ;;
+    -C)
+      [ $# -ge 2 ] || { echo "rift: -C needs a directory" >&2; exit 2; }
+      dir=$2
+      shift 2
+      continue
+      ;;
+    --)
+      shift
+      break
+      ;;
+  esac
+  if [ -z "$cmd" ]; then
+    case $1 in
+      status | log | branches | stash | pick | history) cmd=$1 ;;
+      *) cmd=diff; args=$1 ;;
+    esac
+  else
+    args="${args:+$args }$1"
+  fi
+  shift
+done
+
+case $cmd in
+  "" | status) ex="Rift" ;;
+  log) ex="RiftLog${args:+ $args}" ;;
+  branches) ex="RiftBranches" ;;
+  stash) ex="RiftStash" ;;
+  pick) ex="RiftPick" ;;
+  history) ex="RiftHistory${args:+ $args}" ;;
+  diff) ex="Rift $args" ;;
+esac
+
+if [ -n "$dir" ]; then
+  cd "$dir" || exit 2
+fi
+
+# Load rift from this repo only when the user's config hasn't.
+boot="lua if vim.fn.exists(':Rift') ~= 2 then vim.opt.rtp:prepend([[$root]]); vim.cmd('runtime! plugin/rift.lua') end"
+
+# RIFT_NVIM may hold flags (e.g. "nvim --clean"), so it is split on purpose.
+# shellcheck disable=SC2086
+exec ${RIFT_NVIM:-nvim} -c "$boot" -c "$ex" -c "lua pcall(function() require('rift.standalone').start() end)" "$@"

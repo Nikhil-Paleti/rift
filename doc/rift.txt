@@ -105,18 +105,44 @@ commit; `<CR>` opens its diff. On a commit:
 
   e   edit it (jj: jj edit · git: a rebase that stops there); C finishes,
       A aborts
-  d   reword (git) / describe (jj)
+  d w reword (git) / describe (jj); r is always rebase
   s   squash into its parent, keeping the parent's message
   x   drop (git) / abandon (jj), after asking
   r   rebase it and what's above it onto a ref you pick
   b   new branch (git) / set a bookmark (jj) here
   S   jj: split it (edit it, then select lines and press S in status)
   X   jj: resolve this commit's conflicts in a new change on top
-  P   the reorder plan: one line per commit, newest first; move lines and
-      start them with pick, drop or fixup, then :w applies it all
+  P   the reorder plan, starting on this commit. See |rift-plan|.
   u   undo (jj: the last operation, or a whole plan · git: the branch's
       last reflog entry, with `git reset --keep`, after asking)
   .   all of these in a menu
+
+PLAN                                                              *rift-plan*
+
+The reorder plan lists the branch newest first, one line per commit, with a
+preview of the history it makes on the right, updated as you edit. Move lines
+with J K, <C-j> <C-k> or dd p, and start each line with a verb (gp gr ge gs gf
+gd set them):
+
+  pick    keep the commit
+  reword  new message: edit the subject on its line (the body stays), or leave
+          it and an editor opens for the whole message when you apply
+  edit    git: the rebase stops there, C carries on · jj: it becomes @ (one
+          edit per plan)
+  squash  fold it into the commit below it, joining both messages
+  fixup   fold it into the commit below it, keeping that commit's message
+  drop    remove it; deleting the line does the same
+
+:w or <C-s> applies the plan: one interactive rebase in git, or a few jj
+operations that u undoes together. q cancels.
+
+SHELL                                                            *rift-shell*
+
+bin/rift opens Neovim straight into rift: `rift` (status), `rift log [revs]`,
+`rift branches`, `rift stash`, `rift pick`, `rift history [file]`, or
+`rift {rev}` for a diff. `-C {dir}` runs in another directory, `--` passes the
+rest to nvim, and $RIFT_NVIM picks the editor command. It uses your config and
+falls back to loading rift from its own repo. Closing the last rift view quits.
 
 BRANCHES                                                    *rift-branches*
 

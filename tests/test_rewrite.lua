@@ -196,6 +196,109 @@ return {
       H.contains(table.concat(H.notes, "\n"), "nothing below it")
     end,
   },
+  {
+    "git: plan reword takes a new subject from its line, and keeps the body",
+    function()
+      local dir = H.git_repo()
+      H.sh(dir, "git commit -q --amend -m 'f3' -m 'the body'")
+      H.open_log(dir)
+      H.keys("P")
+      apply_plan({ "pick " .. short(dir, "f3"), "reword " .. short(dir, "f2") .. " f2 renamed", "pick " .. short(dir, "f1") })
+      H.eq({ "f3", "f2 renamed", "f1" }, subjects(dir))
+      H.eq("f3\n\nthe body", H.sh(dir, "git log -1 --format=%B"))
+    end,
+  },
+  {
+    "git: plan reword with the subject unchanged opens the editor, then applies",
+    function()
+      local dir = H.git_repo()
+      H.open_log(dir)
+      H.keys("P")
+      apply_plan({ "r " .. short(dir, "f3"), "pick " .. short(dir, "f2"), "pick " .. short(dir, "f1") })
+      local ed = require("rift.editor").current
+      H.ok(ed, "the message editor opened")
+      H.eq({ "f3", "f2", "f1" }, subjects(dir))
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "f3 from the editor" })
+      api.nvim_set_current_win(ed.win)
+      H.keys("<Esc><C-s>")
+      H.settle()
+      H.eq({ "f3 from the editor", "f2", "f1" }, subjects(dir))
+      H.eq(nil, require("rift.plan").current)
+    end,
+  },
+  {
+    "git: plan squash joins both messages; edit stops the rebase there",
+    function()
+      local dir = H.git_repo()
+      H.open_log(dir)
+      H.keys("P")
+      apply_plan({ "squash " .. short(dir, "f3"), "pick " .. short(dir, "f2"), "edit " .. short(dir, "f1") })
+      H.contains(table.concat(H.notes, "\n"), "to edit")
+      H.contains(H.sh(dir, "git status"), "rebase in progress")
+      H.keys("C")
+      H.settle()
+      H.not_contains(H.sh(dir, "git status"), "rebase in progress")
+      H.eq({ "f2", "f1" }, subjects(dir))
+      H.eq("f2\n\nf3", H.sh(dir, "git log -1 --format=%B"))
+    end,
+  },
+  {
+    "plan preview: shows the result as you edit",
+    function()
+      local dir = H.git_repo()
+      H.open_log(dir)
+      H.keys("P")
+      local p = require("rift.plan").current
+      H.ok(p.preview_win and api.nvim_win_is_valid(p.preview_win), "preview open")
+      local function text()
+        return table.concat(api.nvim_buf_get_lines(p.preview_buf, 0, -1, false), "\n")
+      end
+      H.contains(text(), "nothing to change yet")
+      api.nvim_set_current_win(p.win)
+      api.nvim_win_set_cursor(p.win, { 1, 0 })
+      H.keys("gs")
+      H.keys("j")
+      H.keys("gr")
+      local l2 = api.nvim_buf_get_lines(p.buf, 1, 2, false)[1]
+      api.nvim_buf_set_lines(p.buf, 1, 2, false, { (l2:gsub("f2$", "f2 better")) })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = p.buf })
+      H.contains(text(), "✎ f2 better  + f3")
+      H.contains(text(), "one rebase")
+      H.keys("gd")
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = p.buf })
+      H.contains(text(), "f1  + f3")
+      H.contains(text(), "f2 dropped")
+      H.keys("j")
+      H.keys("gs")
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = p.buf })
+      H.contains(text(), " f1 is a squash with nothing below")
+      H.keys("q")
+      H.eq(nil, require("rift.plan").current)
+      H.ok(not api.nvim_win_is_valid(p.preview_win), "preview closed with it")
+    end,
+  },
+  {
+    "git: w rewords like d, r stays rebase; P starts the plan on the graph's commit",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      H.keys("w")
+      local ed = require("rift.editor").current
+      H.ok(ed, "w opened the message editor")
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "f2 via w" })
+      H.keys("<Esc><C-s>")
+      H.settle()
+      H.eq({ "f3", "f2 via w", "f1" }, subjects(dir))
+      H.eq("rebase", require("rift.config").options.keymaps.log.r)
+      api.nvim_set_current_win(l.win)
+      H.log_goto(l, "f1")
+      H.keys("P")
+      local p = require("rift.plan").current
+      H.contains(api.nvim_get_current_line(), "f1")
+      H.eq(p.win, api.nvim_get_current_win())
+    end,
+  },
   -- jj ----------------------------------------------------------------------------
   {
     "jj: d describes any change, s squashes, x abandons",
@@ -245,6 +348,43 @@ return {
       H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
       H.keys("u")
       H.eq({ "f3", "f2", "f1" }, jj_subjects(dir))
+    end,
+  },
+  {
+    "jj: plan reword and squash describe and fold; edit makes it @",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      H.open_log(dir)
+      H.keys("P")
+      local p = require("rift.plan").current
+      local wc = p.commits[1]
+      apply_plan({
+        "pick " .. wc.short,
+        "squash " .. short(dir, "f3", true),
+        "reword " .. short(dir, "f2", true) .. " f2 renamed",
+        "edit " .. short(dir, "f1", true),
+      })
+      H.eq("f1", H.sh(dir, "jj log --no-graph -r @ -T description 2>/dev/null"))
+      H.eq("f2 renamed\n\nf3", H.sh(dir, "jj log --no-graph -r 'description(substring:\"f2 renamed\")' -T description 2>/dev/null"))
+      H.eq("return 'new'", H.sh(dir, "jj file show -r 'description(substring:\"f2 renamed\")' src/new.lua 2>/dev/null"))
+    end,
+  },
+  {
+    "jj: the plan allows one edit",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      H.open_log(dir)
+      H.keys("P")
+      local p = require("rift.plan").current
+      apply_plan({ "pick " .. p.commits[1].short, "edit " .. short(dir, "f3", true), "pick " .. short(dir, "f2", true), "edit " .. short(dir, "f1", true) })
+      H.ok(require("rift.plan").current, "plan stays open")
+      H.contains(table.concat(H.notes, "\n"), "one change at a time")
     end,
   },
   {
