@@ -196,6 +196,7 @@ In the diff panel (`?` shows them all):
 | `gf` | edit the file in your previous tab |
 | `y` | copy path |
 | `R` | refresh |
+| `<leader>b` | hide the panel (the same key in the diff shows it again) |
 | `q` | close |
 
 In the commit graph (`:RiftLog`, `?` shows them all):
@@ -321,6 +322,9 @@ to standard groups by default, so you can override any of them.
 ```
 
 The tests build real temporary git and jj repos and drive rift headlessly.
+
+CI runs the whole suite on Ubuntu on every push and pull request, with
+stable Neovim and the latest jj, and fails if any test is skipped.
 
 ## Status
 

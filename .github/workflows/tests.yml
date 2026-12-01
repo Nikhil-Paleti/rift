@@ -1,0 +1,52 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Both come from their projects' own GitHub releases, the route each
+      # project's install docs give for prebuilt binaries.
+      - name: Install Neovim (stable)
+        run: |
+          gh release download stable --repo neovim/neovim \
+            --pattern "nvim-linux-x86_64.tar.gz" --dir "$RUNNER_TEMP"
+          tar xzf "$RUNNER_TEMP/nvim-linux-x86_64.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Install jj (latest release)
+        run: |
+          mkdir -p "$RUNNER_TEMP/jj"
+          gh release download --repo jj-vcs/jj \
+            --pattern "*-x86_64-unknown-linux-musl.tar.gz" --dir "$RUNNER_TEMP/jj"
+          tar xzf "$RUNNER_TEMP"/jj/*.tar.gz -C "$RUNNER_TEMP/jj"
+          echo "$RUNNER_TEMP/jj" >> "$GITHUB_PATH"
+
+      # Fail here rather than let the jj tests skip themselves.
+      - name: Check tools
+        run: |
+          nvim --version | head -1
+          jj --version
+          git --version
+
+      - name: Run tests
+        run: |
+          sh tests/run.sh 2>&1 | tee test-output.txt
+          status=${PIPESTATUS[0]}
+          if grep -q '^  skip' test-output.txt; then
+            echo "::error::Some tests were skipped:"
+            grep '^  skip' test-output.txt
+            exit 1
+          fi
+          exit "$status"
+        shell: bash
