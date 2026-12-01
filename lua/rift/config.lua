@@ -70,6 +70,7 @@ M.defaults = {
       ["R"] = "refresh",
       ["gf"] = "goto_file",
       ["y"] = "copy_path",
+      ["<leader>b"] = "toggle_panel",
       ["q"] = "close",
       ["?"] = "help",
     },
