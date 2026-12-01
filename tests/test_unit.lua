@@ -1,0 +1,108 @@
+local H = require("tests.helpers")
+local spec = require("rift.spec")
+local Git = require("rift.vcs.git")
+local Jj = require("rift.vcs.jj")
+
+return {
+  {
+    "spec.parse understands the revision forms",
+    function()
+      H.eq({ kind = "working" }, spec.parse(""))
+      H.eq({ kind = "range", left = "main", merge_base = false }, spec.parse("main"))
+      H.eq({ kind = "range", left = "main", right = "HEAD", merge_base = false }, spec.parse("main..HEAD"))
+      H.eq({ kind = "range", left = "main", merge_base = true }, spec.parse("main..."))
+      H.eq({ kind = "range", left = "HEAD", right = "feat", merge_base = false }, spec.parse("..feat"))
+      H.eq({ kind = "range", left = "origin/main", right = "HEAD", merge_base = true }, spec.parse("origin/main...HEAD"))
+      H.eq({ kind = "range", left = "a", right = "b", merge_base = false }, spec.parse("a b"))
+      H.eq({ kind = "range", left = "HEAD~3", merge_base = false }, spec.parse({ "HEAD~3" }))
+    end,
+  },
+  {
+    "spec.parse leaves jj revsets with dots in strings and parens alone",
+    function()
+      H.eq({ kind = "range", left = "trunk()", right = "@", merge_base = false }, spec.parse("trunk()..@"))
+      H.eq(
+        { kind = "range", left = 'description("a..b")', merge_base = false },
+        spec.parse('description("a..b")')
+      )
+      H.eq(
+        { kind = "range", left = "fork_point(a | b)", right = "@", merge_base = true },
+        spec.parse("fork_point(a | b)...@")
+      )
+    end,
+  },
+  {
+    "git name-status parser handles renames and odd paths",
+    function()
+      local out = table.concat({ "M", "a b.txt", "R087", "old.lua", "new.lua", "D", "gone", "A", "dir/ü.md", "" }, "\0")
+      H.eq({
+        { status = "M", path = "a b.txt" },
+        { status = "R", old_path = "old.lua", path = "new.lua" },
+        { status = "D", path = "gone" },
+        { status = "A", path = "dir/ü.md" },
+      }, Git._parse_name_status(out))
+    end,
+  },
+  {
+    "git numstat parser handles binaries and renames",
+    function()
+      local out = table.concat({ "3\t1\ta.txt", "-\t-\timg.png", "2\t0\t", "old.lua", "new.lua", "" }, "\0")
+      local s = Git._parse_numstat(out)
+      H.eq({ added = 3, removed = 1 }, { added = s["a.txt"].added, removed = s["a.txt"].removed })
+      H.ok(s["img.png"].binary, "binary flagged")
+      H.eq(2, s["new.lua"].added)
+    end,
+  },
+  {
+    "jj summary parser splits renames",
+    function()
+      local out = "M src/a.lua\nA new.txt\nD old.txt\nR docs/{guide.md => manual.md}\nR {a => b}/x.lua\nC src/{x.lua => y.lua}\n"
+      H.eq({
+        { status = "M", path = "src/a.lua" },
+        { status = "A", path = "new.txt" },
+        { status = "D", path = "old.txt" },
+        { status = "R", old_path = "docs/guide.md", path = "docs/manual.md" },
+        { status = "R", old_path = "a/x.lua", path = "b/x.lua" },
+        { status = "C", old_path = "src/x.lua", path = "src/y.lua" },
+      }, Jj._parse_summary(out))
+    end,
+  },
+  {
+    "jj git-diff stats parser counts lines",
+    function()
+      local out = table.concat({
+        "diff --git a/src/a.lua b/src/a.lua",
+        "index 111..222 100644",
+        "--- a/src/a.lua",
+        "+++ b/src/a.lua",
+        "@@ -1,1 +1,2 @@",
+        "-old",
+        "+new",
+        "+more",
+        "diff --git a/img.png b/img.png",
+        "Binary files a/img.png and b/img.png differ",
+        "",
+      }, "\n")
+      local s = Jj._parse_stats(out)
+      H.eq(2, s["src/a.lua"].added)
+      H.eq(1, s["src/a.lua"].removed)
+      H.ok(s["img.png"].binary, "binary flagged")
+    end,
+  },
+  {
+    "panel tree compacts single-child folders",
+    function()
+      local panel = require("rift.panel")
+      local root = panel.build_tree({
+        { status = "M", path = "lua/rift/view.lua" },
+        { status = "M", path = "lua/rift/vcs/git.lua" },
+        { status = "A", path = "README.md" },
+      }, true)
+      local names = {}
+      for _, d in ipairs(root.dir_list) do
+        names[#names + 1] = d.name
+      end
+      H.eq({ "lua/rift" }, names)
+    end,
+  },
+}

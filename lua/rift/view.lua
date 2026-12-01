@@ -1,0 +1,1056 @@
+-- The rift view: one tabpage with the panel and two diff windows.
+local api = vim.api
+local config = require("rift.config")
+local util = require("rift.util")
+local spec_mod = require("rift.spec")
+local panel = require("rift.panel")
+
+local View = {}
+View.__index = View
+
+---@type table<integer, table> tabpage -> view
+local views = {}
+
+function View.get(tab)
+  tab = tab or api.nvim_get_current_tabpage()
+  local v = views[tab]
+  if v and v:valid() then
+    return v
+  end
+end
+
+--- Every open rift view, as a list.
+function View.all()
+  local out = {}
+  for _, v in pairs(views) do
+    out[#out + 1] = v
+  end
+  return out
+end
+
+-- Window and buffer setup ----------------------------------------------------
+
+local function set_wo(win, opts)
+  for k, v in pairs(opts) do
+    pcall(api.nvim_set_option_value, k, v, { win = win, scope = "local" })
+  end
+end
+
+local function scratch(name)
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "hide"
+  vim.bo[buf].swapfile = false
+  if name then
+    local ok = pcall(api.nvim_buf_set_name, buf, name)
+    local n = 1
+    while not ok and n < 50 do
+      n = n + 1
+      ok = pcall(api.nvim_buf_set_name, buf, name .. " (" .. n .. ")")
+    end
+  end
+  return buf
+end
+
+---@param adapter table
+---@param opts? { tree?: boolean }
+function View.new(adapter, opts)
+  opts = opts or {}
+  local self = setmetatable({
+    adapter = adapter,
+    mode = "files",
+    tree = config.options.panel.tree,
+    collapsed = {},
+    cache = {}, -- "<id>:<path>" -> buf
+    scratch_bufs = {},
+    real_maps = {}, -- buf -> { lhs -> saved mapping or false }
+    gen = 0,
+    files = {},
+    order = {},
+  }, View)
+  return self
+end
+
+function View:valid()
+  return self.tab and api.nvim_tabpage_is_valid(self.tab) and self.wins and self.wins.left
+    and api.nvim_win_is_valid(self.wins.left) and api.nvim_win_is_valid(self.wins.right)
+end
+
+function View:create_layout()
+  local prev_tab = api.nvim_get_current_tabpage()
+  vim.cmd("tabnew")
+  self.prev_tab = prev_tab
+  self.tab = api.nvim_get_current_tabpage()
+  local initial = api.nvim_get_current_buf()
+  local right = api.nvim_get_current_win()
+  vim.cmd("leftabove vsplit")
+  local left = api.nvim_get_current_win()
+  self.wins = { left = left, right = right }
+  self.placeholder = { left = scratch(), right = scratch() }
+  self.scratch_bufs[#self.scratch_bufs + 1] = self.placeholder.left
+  self.scratch_bufs[#self.scratch_bufs + 1] = self.placeholder.right
+  api.nvim_win_set_buf(left, self.placeholder.left)
+  api.nvim_win_set_buf(right, self.placeholder.right)
+  if api.nvim_buf_is_valid(initial) and api.nvim_buf_get_name(initial) == "" and not vim.bo[initial].modified then
+    pcall(api.nvim_buf_delete, initial, { force = true })
+  end
+  self.panel_buf = scratch("rift://panel/" .. self.tab)
+  self.scratch_bufs[#self.scratch_bufs + 1] = self.panel_buf
+  vim.bo[self.panel_buf].filetype = "rift"
+  vim.bo[self.panel_buf].modifiable = false
+  self:open_panel()
+  vim.t[self.tab].rift = true
+  views[self.tab] = self
+  self:install_panel_keys()
+  self:install_autocmds()
+end
+
+function View:open_panel()
+  local o = config.options.panel
+  local cmd = (o.position == "right" and "botright" or "topleft") .. " vertical " .. o.width .. "split"
+  api.nvim_set_current_win(self.wins.left)
+  vim.cmd(cmd)
+  local win = api.nvim_get_current_win()
+  self.wins.panel = win
+  api.nvim_win_set_buf(win, self.panel_buf)
+  set_wo(win, {
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldcolumn = "0",
+    statuscolumn = "",
+    cursorline = true,
+    wrap = false,
+    spell = false,
+    list = false,
+    winfixwidth = true,
+    winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal,SignColumn:RiftNormal,WinBar:RiftNormal,WinBarNC:RiftNormal",
+  })
+  vim.cmd("wincmd =")
+  api.nvim_win_set_width(win, o.width)
+end
+
+-- Keymaps -----------------------------------------------------------------------
+
+function View:install_panel_keys()
+  local buf = self.panel_buf
+  for lhs, action in pairs(config.options.keymaps.panel) do
+    if action then
+      vim.keymap.set("n", lhs, function()
+        require("rift.actions").run(action)
+      end, { buffer = buf, nowait = true, silent = true, desc = "rift: " .. action })
+    end
+  end
+end
+
+local function map_diff_keys(self, buf, real)
+  local maps = vim.tbl_extend("force", {}, config.options.keymaps.diff)
+  if not real then
+    maps = vim.tbl_extend("force", maps, config.options.keymaps.scratch)
+  end
+  local saved = real and (self.real_maps[buf] or {}) or nil
+  for lhs, action in pairs(maps) do
+    if action then
+      if real then
+        if saved[lhs] == nil then
+          local old = api.nvim_buf_call(buf, function()
+            return vim.fn.maparg(lhs, "n", false, true)
+          end)
+          saved[lhs] = (old and old.buffer == 1) and old or false
+        end
+      end
+      vim.keymap.set("n", lhs, function()
+        if View.get() then
+          require("rift.actions").run(action)
+        else
+          -- This is your file, opened outside rift: behave normally.
+          api.nvim_feedkeys(vim.keycode(lhs), "n", false)
+        end
+      end, { buffer = buf, silent = true, desc = "rift: " .. action })
+    end
+  end
+  if real then
+    self.real_maps[buf] = saved
+  end
+end
+
+function View:unmap_real_buffers()
+  for buf, saved in pairs(self.real_maps) do
+    if api.nvim_buf_is_valid(buf) then
+      for lhs, old in pairs(saved) do
+        pcall(vim.keymap.del, "n", lhs, { buffer = buf })
+        if old then
+          api.nvim_buf_call(buf, function()
+            pcall(vim.fn.mapset, "n", false, old)
+          end)
+        end
+      end
+    end
+  end
+  self.real_maps = {}
+end
+
+-- Autocommands -------------------------------------------------------------------
+
+function View:install_autocmds()
+  local group = api.nvim_create_augroup("rift_view_" .. self.tab, { clear = true })
+  self.augroup = group
+  local refresh = util.debounce(150, function()
+    if self:valid() then
+      self:refresh()
+    end
+  end)
+  self.debounced_refresh = refresh
+  api.nvim_create_autocmd("BufWritePost", {
+    group = group,
+    callback = function(ev)
+      local name = api.nvim_buf_get_name(ev.buf)
+      if util.relpath(self.adapter.root, name) then
+        refresh()
+      end
+    end,
+  })
+  api.nvim_create_autocmd("FocusGained", {
+    group = group,
+    callback = function()
+      if api.nvim_get_current_tabpage() == self.tab then
+        refresh()
+      end
+    end,
+  })
+  api.nvim_create_autocmd("TabClosed", {
+    group = group,
+    callback = function()
+      if not api.nvim_tabpage_is_valid(self.tab) then
+        self:cleanup()
+      end
+    end,
+  })
+  api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    callback = function(ev)
+      local win = tonumber(ev.match)
+      if self.closing or self.cleaned or self.toggling_panel then
+        return
+      end
+      if win == self.wins.left or win == self.wins.right then
+        vim.schedule(function()
+          self:close()
+        end)
+      elseif win == self.wins.panel then
+        self.wins.panel = nil
+      end
+    end,
+  })
+  api.nvim_create_autocmd("ColorScheme", {
+    group = group,
+    callback = function()
+      require("rift.highlights").setup()
+    end,
+  })
+end
+
+-- Content buffers ----------------------------------------------------------------
+
+local function to_lines(content)
+  local max = config.options.max_file_size
+  if #content > max then
+    return { ("[file too large to show: %.1f MB]"):format(#content / 1024 / 1024) }, false
+  end
+  if content:find("\0", 1, true) then
+    return { ("[binary file, %d bytes]"):format(#content) }, false
+  end
+  local lines = vim.split(content, "\n", { plain = true })
+  if lines[#lines] == "" then
+    lines[#lines] = nil
+  end
+  local dos = #lines > 0
+  for _, l in ipairs(lines) do
+    if l:sub(-1) ~= "\r" then
+      dos = false
+      break
+    end
+  end
+  if dos then
+    for i, l in ipairs(lines) do
+      lines[i] = l:sub(1, -2)
+    end
+  end
+  return lines, true, dos
+end
+
+local function set_filetype(buf, path)
+  local ft = vim.filetype.match({ filename = path, buf = buf })
+  if ft then
+    pcall(function()
+      vim.bo[buf].filetype = ft
+    end)
+  end
+  pcall(vim.diagnostic.enable, false, { bufnr = buf })
+end
+
+--- Read-only buffer with `path` as of commit `id` (empty when missing).
+function View:rev_buf(id, path)
+  local key = (id or "null") .. ":" .. path
+  local buf = self.cache[key]
+  if buf and api.nvim_buf_is_valid(buf) then
+    return buf
+  end
+  local content = id and self.adapter:show(id, path) or nil
+  buf = self.cache[key]
+  if buf and api.nvim_buf_is_valid(buf) then
+    return buf -- loaded concurrently (e.g. prefetch)
+  end
+  buf = scratch(("rift://%s/%s"):format(id and self.adapter:short(id) or "null", path))
+  local lines, text, dos = { }, true, false
+  if content then
+    lines, text, dos = to_lines(content)
+  end
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  if dos then
+    vim.bo[buf].fileformat = "dos"
+  end
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
+  vim.b[buf].rift_missing = content == nil
+  if text then
+    set_filetype(buf, path)
+  end
+  map_diff_keys(self, buf, false)
+  self.cache[key] = buf
+  self.scratch_bufs[#self.scratch_bufs + 1] = buf
+  return buf
+end
+
+--- Your real file, editable.
+function View:real_buf(path)
+  local abs = util.join(self.adapter.root, path)
+  local buf = vim.fn.bufadd(abs)
+  vim.bo[buf].buflisted = true
+  vim.fn.bufload(buf)
+  map_diff_keys(self, buf, true)
+  return buf
+end
+
+-- Loading ----------------------------------------------------------------------------
+
+function View:render()
+  panel.render(self)
+end
+
+--- Load a spec (what to compare). Runs async.
+---@param spec table
+---@param opts? { keep?: boolean, keep_steps?: boolean, path?: string }
+function View:load(spec, opts)
+  opts = opts or {}
+  self.gen = self.gen + 1
+  local gen = self.gen
+  if not opts.keep_steps then
+    self.steps = nil
+  end
+  local keep_path = opts.path or (opts.keep and self.files[self.current or 0] and self.files[self.current].path)
+  self.mode = "files"
+  self.history = nil
+  self.spec = spec
+  self.error = nil
+  if not opts.keep then
+    self.loading = true
+    self:render()
+  end
+  util.spawn(function()
+    local a = self.adapter
+    local resolved, err = spec_mod.resolve(a, spec)
+    if gen ~= self.gen or not self:valid() then
+      return
+    end
+    if not resolved then
+      self.loading, self.error, self.files = false, err, {}
+      self:render()
+      return
+    end
+    local files, ferr = a:changed_files(resolved.left, resolved.right)
+    if gen ~= self.gen or not self:valid() then
+      return
+    end
+    self.loading = false
+    self.resolved = resolved
+    if not files then
+      self.error, self.files = ferr, {}
+      self:render()
+      return
+    end
+    self.files = files
+    self.tree_root = panel.build_tree(files, config.options.panel.compact_dirs)
+    self.order = panel.display_order(self)
+    -- Keep the same file selected across refreshes and commit steps.
+    local target
+    if keep_path then
+      for i, f in ipairs(files) do
+        if f.path == keep_path or f.old_path == keep_path then
+          target = i
+          break
+        end
+      end
+    end
+    target = target or self.order[1]
+    self.current = target
+    self:render()
+    if target then
+      self:open_file(target, { preserve = opts.keep and keep_path == files[target].path })
+    else
+      self:show_empty()
+    end
+    if a.stats then
+      local stats = a:stats(resolved.left, resolved.right)
+      if gen ~= self.gen or not self:valid() then
+        return
+      end
+      for _, f in ipairs(self.files) do
+        local s = stats[f.path]
+        if s then
+          f.added, f.removed, f.binary = s.added, s.removed, s.binary
+        end
+      end
+      self:render()
+    end
+  end)
+end
+
+function View:refresh()
+  if self.mode == "history" and self.history then
+    return self:load_history(self.history.path, { keep = true, back = self.history.back })
+  end
+  if self.spec then
+    self:load(self.spec, { keep = true, keep_steps = true })
+  end
+end
+
+function View:show_empty()
+  self:set_diff(self.placeholder.left, self.placeholder.right, "", "", nil)
+end
+
+-- Diff display -----------------------------------------------------------------------
+
+local function winbar(rev, path, badge, active)
+  local s = "%#RiftWinbarRev# " .. util.sl_escape(rev or "") .. " %#RiftWinbarSep#│ %#RiftWinbarPath#" .. util.sl_escape(path or "")
+  if badge then
+    s = s .. "%=%#RiftWinbarBadge#" .. util.sl_escape(badge) .. " "
+  end
+  return s
+end
+
+function View:set_diff(lbuf, rbuf, lbar, rbar, opts)
+  opts = opts or {}
+  local L, R = self.wins.left, self.wins.right
+  local cur_l, cur_r = api.nvim_win_get_buf(L), api.nvim_win_get_buf(R)
+  local same = cur_l == lbuf and cur_r == rbuf
+  local function bars()
+    -- Set after the buffer swap: switching buffers restores per-buffer window options.
+    vim.wo[L].winbar = lbar
+    vim.wo[R].winbar = rbar
+  end
+  if same and opts.preserve then
+    bars()
+    api.nvim_win_call(R, function()
+      vim.cmd("diffupdate")
+    end)
+    return
+  end
+  for _, w in ipairs({ L, R }) do
+    api.nvim_win_call(w, function()
+      vim.cmd("diffoff")
+    end)
+  end
+  api.nvim_win_set_buf(L, lbuf)
+  api.nvim_win_set_buf(R, rbuf)
+  bars()
+  if lbuf == self.placeholder.left then
+    return
+  end
+  for _, w in ipairs({ L, R }) do
+    api.nvim_win_call(w, function()
+      vim.cmd("diffthis")
+    end)
+    set_wo(w, { foldlevel = 0 })
+  end
+  -- Put the cursor on the first change.
+  api.nvim_win_call(R, function()
+    api.nvim_win_set_cursor(R, { 1, 0 })
+    if vim.fn.diff_hlID(1, 1) == 0 then
+      pcall(vim.cmd, "keepjumps normal! ]c")
+    end
+    pcall(vim.cmd, "normal! zz")
+  end)
+  pcall(vim.cmd, "syncbind")
+  if config.options.focus == "diff" and not opts.no_focus then
+    api.nvim_set_current_win(R)
+  end
+end
+
+function View:left_rev_label(r)
+  local a = self.adapter
+  if r.merge_base then
+    return a:short(r.merge_base) .. " merge base"
+  end
+  if r.spec.kind == "commit" then
+    return r.left_label
+  end
+  return r.left_label .. " " .. a:short(r.left)
+end
+
+function View:open_file(idx, opts)
+  opts = opts or {}
+  local f = self.files[idx]
+  if not f then
+    return
+  end
+  self.current = idx
+  self:render()
+  local token = {}
+  self.open_token = token
+  local r = self.resolved
+  util.spawn(function()
+    local lpath = f.old_path or f.path
+    local lbuf
+    if f.status == "A" or f.status == "?" then
+      lbuf = self:rev_buf(nil, f.path)
+    else
+      lbuf = self:rev_buf(r.left, lpath)
+    end
+    local rbuf, badge
+    if f.status == "D" then
+      rbuf, badge = self:rev_buf(nil, f.path), "deleted"
+    elseif r.right == nil then
+      rbuf, badge = self:real_buf(f.path), "editable"
+    else
+      rbuf, badge = self:rev_buf(r.right, f.path), "read-only"
+    end
+    if self.open_token ~= token or not self:valid() then
+      return
+    end
+    local lbadge = (f.status == "A" or f.status == "?") and "new file" or nil
+    self:set_diff(
+      lbuf,
+      rbuf,
+      winbar(self:left_rev_label(r), lpath, lbadge),
+      winbar(r.right_label, f.path, badge, true),
+      opts
+    )
+    self:prefetch(idx)
+  end)
+end
+
+--- Warm the cache for the next file so <Tab> feels instant.
+function View:prefetch(idx)
+  local pos
+  for i, v in ipairs(self.order) do
+    if v == idx then
+      pos = i
+    end
+  end
+  local nxt = pos and self.order[pos + 1]
+  local f = nxt and self.files[nxt]
+  local r = self.resolved
+  if not f or f.status == "A" or f.status == "?" then
+    return
+  end
+  util.spawn(function()
+    self:rev_buf(r.left, f.old_path or f.path)
+  end)
+end
+
+-- Navigation ----------------------------------------------------------------------------
+
+function View:focus_line_of(idx)
+  local win = self.wins.panel
+  local lnum = panel.line_of(self, idx)
+  if win and api.nvim_win_is_valid(win) and lnum then
+    api.nvim_win_set_cursor(win, { lnum, 0 })
+  end
+end
+
+function View:expand_to(idx)
+  local f = self.files[idx]
+  if not f then
+    return
+  end
+  local dir = util.dirname(f.path)
+  local changed = false
+  for path in pairs(self.collapsed) do
+    if dir == path or dir:sub(1, #path + 1) == path .. "/" then
+      self.collapsed[path] = nil
+      changed = true
+    end
+  end
+  return changed
+end
+
+function View:next_file(step)
+  if self.mode == "history" then
+    return self:next_entry(step)
+  end
+  local order = self.order
+  if #order == 0 then
+    return
+  end
+  local pos = 0
+  for i, v in ipairs(order) do
+    if v == self.current then
+      pos = i
+    end
+  end
+  local nxt = order[((pos - 1 + step) % #order) + 1]
+  self:expand_to(nxt)
+  self:open_file(nxt)
+  self:focus_line_of(nxt)
+end
+
+function View:item_at_cursor()
+  local win = self.wins.panel
+  if not (win and api.nvim_win_is_valid(win)) then
+    return
+  end
+  local lnum = api.nvim_win_get_cursor(win)[1]
+  return self.line_map and self.line_map[lnum] or nil
+end
+
+function View:select()
+  local item = self:item_at_cursor()
+  if not item then
+    return
+  end
+  if item.kind == "dir" then
+    self.collapsed[item.path] = not self.collapsed[item.path] or nil
+    self:render()
+  elseif item.kind == "file" then
+    self:open_file(item.idx)
+  elseif item.kind == "entry" then
+    self:open_entry(item.idx)
+  end
+end
+
+function View:collapse()
+  local item = self:item_at_cursor()
+  if not item or item.kind == "entry" then
+    return
+  end
+  if item.kind == "dir" and not self.collapsed[item.path] then
+    self.collapsed[item.path] = true
+    return self:render()
+  end
+  -- Otherwise fold the closest visible folder that contains this row.
+  local p = item.kind == "dir" and item.path or self.files[item.idx].path
+  local best
+  for _, it in pairs(self.line_map) do
+    if it and it.kind == "dir" and it.path ~= p and p:sub(1, #it.path + 1) == it.path .. "/" then
+      if not best or #it.path > #best then
+        best = it.path
+      end
+    end
+  end
+  if not best then
+    return
+  end
+  self.collapsed[best] = true
+  self:render()
+  for lnum, it in pairs(self.line_map) do
+    if it and it.kind == "dir" and it.path == best then
+      api.nvim_win_set_cursor(self.wins.panel, { lnum, 0 })
+    end
+  end
+end
+
+function View:set_all_collapsed(collapsed)
+  self.collapsed = {}
+  if collapsed and self.tree_root then
+    local function walk(node)
+      for _, d in ipairs(node.dir_list) do
+        self.collapsed[d.path] = true
+        walk(d)
+      end
+    end
+    walk(self.tree_root)
+  end
+  self:render()
+end
+
+function View:toggle_tree()
+  self.tree = not self.tree
+  self.order = panel.display_order(self)
+  self:render()
+  if self.current then
+    self:focus_line_of(self.current)
+  end
+end
+
+function View:toggle_merge_base()
+  if self.mode ~= "files" or not (self.resolved and self.resolved.base_toggle) or self.steps and self.steps.index then
+    return util.notify("merge base only applies to branch comparisons")
+  end
+  local spec = vim.deepcopy(self.spec)
+  spec.merge_base = not spec.merge_base
+  util.notify(spec.merge_base and "diffing from the merge base" or "direct two-point diff")
+  self:load(spec, { keep = true })
+end
+
+-- Commit stepping ----------------------------------------------------------------------
+
+local function reverse(list)
+  local out = {}
+  for i = #list, 1, -1 do
+    out[#out + 1] = list[i]
+  end
+  return out
+end
+
+--- Commits in the current range, oldest first.
+function View:range_commits()
+  local a, r = self.adapter, self.resolved
+  local list = a:commits(r.left, r.head)
+  if r.spec.kind == "working" then
+    list = vim.tbl_filter(function(c)
+      return c.id ~= a.wc
+    end, list)
+  end
+  if #list == 0 then
+    -- No commits in the view itself (working copy changes): step through
+    -- the branch instead.
+    local trunk = a:trunk()
+    local mb = trunk and a:resolve(trunk) and a:merge_base(assert(a:resolve(trunk)), r.head)
+    if mb then
+      list = a:commits(mb, r.head)
+    end
+    if #list == 0 then
+      list = a:commits(nil, r.head, 30)
+    end
+    if a.kind == "jj" then
+      list = vim.tbl_filter(function(c)
+        return c.id ~= a.wc
+      end, list)
+    end
+  end
+  return reverse(list)
+end
+
+function View:step(dir)
+  if self.mode == "history" then
+    return self:next_entry(dir)
+  end
+  util.spawn(function()
+    local steps = self.steps
+    local idx
+    if not (steps and steps.index) then
+      if not self.resolved then
+        return
+      end
+      local commits = self:range_commits()
+      if #commits == 0 then
+        return util.notify("no commits to step through")
+      end
+      steps = { commits = commits, base_spec = self.spec }
+      self.steps = steps
+      idx = dir > 0 and 1 or #commits
+    else
+      idx = steps.index + dir
+      if idx > #steps.commits then
+        if steps.base_spec then
+          return self:back()
+        end
+        return util.notify("newest commit")
+      elseif idx < 1 then
+        return util.notify("oldest commit")
+      end
+    end
+    steps.index = idx
+    local c = steps.commits[idx]
+    local path = self.files[self.current or 0] and self.files[self.current].path
+    self:load({ kind = "commit", id = c.id, short = c.short, subject = c.subject, author = c.author, date = c.date }, {
+      keep_steps = true,
+      path = path,
+    })
+  end)
+end
+
+function View:back()
+  if self.mode == "history" and self.history and self.history.back then
+    local b = self.history.back
+    return self:load(b.spec, { path = b.path })
+  end
+  local steps = self.steps
+  if not (steps and steps.base_spec) then
+    return util.notify("nothing to go back to")
+  end
+  local path = self.files[self.current or 0] and self.files[self.current].path
+  self.steps = nil
+  self:load(steps.base_spec, { path = path })
+end
+
+--- Open one commit with a list of neighbours to step through with ]r/[r.
+---@param commits table[] newest first (log order)
+function View:load_commit_in(commits, index)
+  local oldest_first = reverse(commits)
+  local i = #commits - index + 1
+  self.steps = { commits = oldest_first, index = i, base_spec = nil }
+  local c = oldest_first[i]
+  self:load({ kind = "commit", id = c.id, short = c.short, subject = c.subject, author = c.author, date = c.date }, {
+    keep_steps = true,
+  })
+end
+
+-- History ---------------------------------------------------------------------------------
+
+function View:current_path()
+  if self.mode == "history" and self.history then
+    return self.history.path
+  end
+  local item = self:item_at_cursor()
+  if api.nvim_get_current_win() == self.wins.panel and item and item.kind == "file" then
+    return self.files[item.idx].path
+  end
+  local f = self.files[self.current or 0]
+  return f and f.path
+end
+
+function View:load_history(path, opts)
+  opts = opts or {}
+  self.gen = self.gen + 1
+  local gen = self.gen
+  local back = opts.back
+  if back == nil and self.mode == "files" and self.spec then
+    back = { spec = self.spec, path = path }
+  end
+  local keep_id = opts.keep and self.history and self.history.entries and self.history.entries[self.current or 0]
+  self.mode = "history"
+  self.steps = nil
+  self.error = nil
+  self.history = { path = path, back = back, entries = opts.keep and self.history and self.history.entries or nil }
+  if not opts.keep then
+    self.current = nil
+  end
+  self:render()
+  util.spawn(function()
+    local a = self.adapter
+    local ok, err = a:snapshot()
+    if not ok then
+      self.error = err
+      return self:render()
+    end
+    local entries = a:history(path)
+    if gen ~= self.gen or not self:valid() then
+      return
+    end
+    self.history.entries = entries
+    local target = 1
+    if keep_id then
+      for i, e in ipairs(entries) do
+        if e.id == keep_id.id then
+          target = i
+        end
+      end
+    end
+    if #entries == 0 then
+      self.current = nil
+      self:render()
+      return self:show_empty()
+    end
+    self:open_entry(target, { preserve = opts.keep })
+  end)
+end
+
+function View:open_entry(idx, opts)
+  opts = opts or {}
+  local h = self.history
+  local e = h and h.entries and h.entries[idx]
+  if not e then
+    return
+  end
+  self.current = idx
+  self:render()
+  self:focus_line_of(idx)
+  local token = {}
+  self.open_token = token
+  util.spawn(function()
+    local a = self.adapter
+    if not e.parent then
+      if e.worktree then
+        e.parent = a.kind == "jj" and a:parent(a.wc) or a:head()
+      else
+        e.parent = a:parent(e.id)
+      end
+    end
+    local lpath = e.old_path or e.path
+    local lbuf = e.status == "A" and self:rev_buf(nil, e.path) or self:rev_buf(e.parent, lpath)
+    local rbuf, badge
+    if e.status == "D" then
+      rbuf, badge = self:rev_buf(nil, e.path), "deleted"
+    elseif e.worktree then
+      rbuf, badge = self:real_buf(e.path), "editable"
+    else
+      rbuf, badge = self:rev_buf(e.id, e.path), "read-only"
+    end
+    if self.open_token ~= token or not self:valid() then
+      return
+    end
+    self:set_diff(
+      lbuf,
+      rbuf,
+      winbar(a:short(e.parent) .. " parent", lpath),
+      winbar(e.worktree and self.adapter.kind == "jj" and "@ working copy" or e.worktree and "working tree" or e.short, e.path, badge, true),
+      opts
+    )
+  end)
+end
+
+function View:next_entry(step)
+  local h = self.history
+  if not (h and h.entries and #h.entries > 0) then
+    return
+  end
+  -- In history, ]r (step > 0) means newer, which is up the list.
+  local idx = (self.current or 1) - step
+  if idx < 1 then
+    return util.notify("newest commit")
+  elseif idx > #h.entries then
+    return util.notify("oldest commit")
+  end
+  self:open_entry(idx)
+end
+
+--- From history, open the whole commit under the cursor.
+function View:open_commit()
+  if self.mode ~= "history" then
+    return util.notify("O opens a commit from file history")
+  end
+  local item = self:item_at_cursor()
+  local idx = item and item.kind == "entry" and item.idx or self.current
+  local h = self.history
+  local e = h.entries and h.entries[idx]
+  if not e then
+    return
+  end
+  if e.worktree then
+    return self:load({ kind = "working" }, { path = e.path })
+  end
+  local commits = vim.tbl_filter(function(c)
+    return not c.worktree
+  end, h.entries)
+  local pos = 1
+  for i, c in ipairs(commits) do
+    if c.id == e.id then
+      pos = i
+    end
+  end
+  local oldest_first = reverse(commits)
+  local i = #commits - pos + 1
+  self.steps = { commits = oldest_first, index = i, base_spec = nil }
+  self:load({ kind = "commit", id = e.id, short = e.short, subject = e.subject, author = e.author, date = e.date }, {
+    keep_steps = true,
+    path = e.path,
+  })
+end
+
+-- Misc actions --------------------------------------------------------------------------
+
+function View:goto_file()
+  local path = self:current_path()
+  if not path then
+    return
+  end
+  local abs = util.join(self.adapter.root, path)
+  local line
+  if api.nvim_get_current_win() == self.wins.right and self.resolved and self.resolved.right == nil then
+    line = api.nvim_win_get_cursor(self.wins.right)[1]
+  end
+  local target = self.prev_tab
+  if not (target and api.nvim_tabpage_is_valid(target)) or target == self.tab then
+    vim.cmd("tabnew")
+  else
+    api.nvim_set_current_tabpage(target)
+  end
+  vim.cmd("edit " .. vim.fn.fnameescape(abs))
+  if line then
+    pcall(api.nvim_win_set_cursor, 0, { line, 0 })
+  end
+end
+
+function View:copy_path()
+  local path = self:current_path()
+  if path then
+    vim.fn.setreg('"', path)
+    pcall(vim.fn.setreg, "+", path)
+    util.notify("copied " .. path)
+  end
+end
+
+function View:focus_panel()
+  if not (self.wins.panel and api.nvim_win_is_valid(self.wins.panel)) then
+    self:open_panel()
+    self:render()
+  end
+  api.nvim_set_current_win(self.wins.panel)
+  if self.current then
+    self:focus_line_of(self.current)
+  end
+end
+
+function View:toggle_panel()
+  local win = self.wins.panel
+  if win and api.nvim_win_is_valid(win) then
+    self.toggling_panel = true
+    api.nvim_win_close(win, true)
+    self.toggling_panel = false
+    self.wins.panel = nil
+    api.nvim_set_current_win(self.wins.right)
+    vim.cmd("wincmd =")
+  else
+    local cur = api.nvim_get_current_win()
+    self:open_panel()
+    self:render()
+    if api.nvim_win_is_valid(cur) then
+      api.nvim_set_current_win(cur)
+    end
+  end
+end
+
+function View:cleanup()
+  if self.cleaned then
+    return
+  end
+  self.cleaned = true
+  self.gen = self.gen + 1
+  if self.augroup then
+    pcall(api.nvim_del_augroup_by_id, self.augroup)
+  end
+  self:unmap_real_buffers()
+  for _, buf in ipairs(self.scratch_bufs) do
+    if api.nvim_buf_is_valid(buf) then
+      pcall(api.nvim_buf_delete, buf, { force = true })
+    end
+  end
+  self.scratch_bufs, self.cache = {}, {}
+  views[self.tab] = nil
+end
+
+function View:close()
+  if self.closing or self.cleaned then
+    return
+  end
+  self.closing = true
+  if self.tab and api.nvim_tabpage_is_valid(self.tab) then
+    for _, win in ipairs(api.nvim_tabpage_list_wins(self.tab)) do
+      pcall(api.nvim_win_call, win, function()
+        vim.cmd("diffoff")
+      end)
+    end
+    if #api.nvim_list_tabpages() == 1 then
+      vim.cmd("tabnew")
+    end
+    local nr = api.nvim_tabpage_get_number(self.tab)
+    pcall(vim.cmd, nr .. "tabclose!")
+  end
+  self:cleanup()
+  if self.prev_tab and api.nvim_tabpage_is_valid(self.prev_tab) then
+    pcall(api.nvim_set_current_tabpage, self.prev_tab)
+  end
+end
+
+return View

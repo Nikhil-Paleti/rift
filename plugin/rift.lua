@@ -1,0 +1,30 @@
+if vim.g.loaded_rift then
+  return
+end
+vim.g.loaded_rift = true
+
+local function rift()
+  return require("rift")
+end
+
+vim.api.nvim_create_user_command("Rift", function(o)
+  rift().open(o.args)
+end, {
+  nargs = "*",
+  desc = "rift: diff the working copy, or a revision / range (A, A..B, A...B)",
+  complete = function(lead)
+    return rift().complete(lead)
+  end,
+})
+
+vim.api.nvim_create_user_command("RiftPick", function()
+  rift().pick()
+end, { desc = "rift: pick what to compare" })
+
+vim.api.nvim_create_user_command("RiftHistory", function(o)
+  rift().history(o.args ~= "" and o.args or nil)
+end, { nargs = "?", complete = "file", desc = "rift: history of a file (default: current buffer)" })
+
+vim.api.nvim_create_user_command("RiftClose", function()
+  rift().close()
+end, { desc = "rift: close the rift tab" })

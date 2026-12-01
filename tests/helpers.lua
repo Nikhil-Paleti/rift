@@ -1,0 +1,233 @@
+-- Test helpers: temporary git / jj repos, waiting for rift, and assertions.
+local H = {}
+
+local tmp_root = vim.fn.tempname() .. "-rift"
+vim.fn.mkdir(tmp_root, "p")
+H.tmp_root = tmp_root
+
+local n = 0
+
+local ENV = {
+  GIT_AUTHOR_NAME = "Rift Test",
+  GIT_AUTHOR_EMAIL = "rift@example.com",
+  GIT_COMMITTER_NAME = "Rift Test",
+  GIT_COMMITTER_EMAIL = "rift@example.com",
+  GIT_CONFIG_GLOBAL = "/dev/null",
+  GIT_CONFIG_NOSYSTEM = "1",
+  JJ_USER = "Rift Test",
+  JJ_EMAIL = "rift@example.com",
+  JJ_CONFIG = tmp_root .. "/jj-config.toml",
+}
+for k, v in pairs(ENV) do
+  vim.env[k] = v
+end
+local f = io.open(ENV.JJ_CONFIG, "w")
+f:write('[ui]\npaginate = "never"\n[git]\nauto-local-bookmark = false\n')
+f:close()
+
+--- Run a shell command in `dir`; error with its output if it fails.
+function H.sh(dir, cmd)
+  local res = vim.system({ "sh", "-c", cmd }, { cwd = dir, text = true }):wait()
+  if res.code ~= 0 then
+    error(("command failed (%d): %s\n%s%s"):format(res.code, cmd, res.stdout or "", res.stderr or ""), 2)
+  end
+  return vim.trim(res.stdout or "")
+end
+
+function H.write(dir, path, content)
+  local full = dir .. "/" .. path
+  vim.fn.mkdir(vim.fs.dirname(full), "p")
+  local fh = assert(io.open(full, "w"))
+  fh:write(content)
+  fh:close()
+end
+
+function H.read(dir, path)
+  local fh = assert(io.open(dir .. "/" .. path))
+  local s = fh:read("*a")
+  fh:close()
+  return s
+end
+
+function H.tmpdir(name)
+  n = n + 1
+  local dir = ("%s/%s-%d"):format(tmp_root, name or "repo", n)
+  vim.fn.mkdir(dir, "p")
+  return vim.uv.fs_realpath(dir)
+end
+
+--- A git repo:
+---   main:    init (README.md, src/app.lua, src/util.lua, docs/guide.md)
+---            main-2 (README.md)
+---   feature: forks after init; f1 (src/app.lua), f2 (renames docs/guide.md -> docs/manual.md),
+---            f3 (adds src/new.lua)
+--- `origin/feature` is at f1, so "branch vs remote" shows f2 and f3.
+--- The working tree on feature has src/util.lua edited and notes.txt untracked.
+function H.git_repo()
+  local dir = H.tmpdir("git")
+  H.sh(dir, "git init -q -b main && git config commit.gpgsign false")
+  H.write(dir, "README.md", "# demo\n")
+  H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 1\nend\nreturn M\n")
+  H.write(dir, "src/util.lua", "return { a = 1 }\n")
+  H.write(dir, "docs/guide.md", "line 1\nline 2\nline 3\nline 4\nline 5\n")
+  H.sh(dir, "git add -A && git commit -qm init")
+  H.sh(dir, "git checkout -q -b feature")
+  H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 2\nend\nreturn M\n")
+  H.sh(dir, "git commit -qam f1")
+  H.sh(dir, "git config remote.origin.url . && git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'")
+  H.sh(dir, "git update-ref refs/remotes/origin/feature HEAD && git config branch.feature.remote origin && git config branch.feature.merge refs/heads/feature")
+  H.sh(dir, "git mv docs/guide.md docs/manual.md && git commit -qm f2")
+  H.write(dir, "src/new.lua", "return 'new'\n")
+  H.sh(dir, "git add -A && git commit -qm f3")
+  H.sh(dir, "git checkout -q main")
+  H.write(dir, "README.md", "# demo\n\nmain moved on\n")
+  H.sh(dir, "git commit -qam main-2 && git update-ref refs/remotes/origin/main HEAD")
+  H.sh(dir, "git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main")
+  H.sh(dir, "git checkout -q feature")
+  H.write(dir, "src/util.lua", "return { a = 2 }\n")
+  H.write(dir, "notes.txt", "scratch\n")
+  return dir
+end
+
+--- A colocated jj repo with the same shape as `git_repo`:
+---   main bookmark at main-2, feature bookmark at f3, @ on top of f3 with
+---   src/util.lua edited and notes.txt added.
+function H.jj_repo()
+  local dir = H.tmpdir("jj")
+  H.sh(dir, "jj git init --colocate >/dev/null 2>&1")
+  H.write(dir, "README.md", "# demo\n")
+  H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 1\nend\nreturn M\n")
+  H.write(dir, "src/util.lua", "return { a = 1 }\n")
+  H.write(dir, "docs/guide.md", "line 1\nline 2\nline 3\nline 4\nline 5\n")
+  H.sh(dir, "jj commit -m init 2>/dev/null")
+  local init = H.sh(dir, "jj log --no-graph -r @- -T commit_id 2>/dev/null")
+  H.write(dir, "README.md", "# demo\n\nmain moved on\n")
+  H.sh(dir, "jj commit -m main-2 2>/dev/null && jj bookmark create main -r @- 2>/dev/null")
+  H.sh(dir, "jj new " .. init .. " 2>/dev/null")
+  H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 2\nend\nreturn M\n")
+  H.sh(dir, "jj commit -m f1 2>/dev/null")
+  H.sh(dir, "mv docs/guide.md docs/manual.md && jj commit -m f2 2>/dev/null")
+  H.write(dir, "src/new.lua", "return 'new'\n")
+  H.sh(dir, "jj commit -m f3 2>/dev/null && jj bookmark create feature -r @- 2>/dev/null")
+  H.write(dir, "src/util.lua", "return { a = 2 }\n")
+  H.write(dir, "notes.txt", "scratch\n")
+  return dir
+end
+
+--- Wait until rift has no work in flight.
+function H.settle(timeout)
+  local util = require("rift.util")
+  local ok = vim.wait(timeout or 10000, function()
+    return util.pending == 0
+  end, 10)
+  if not ok then
+    error("rift did not settle (" .. util.pending .. " pending)", 2)
+  end
+  -- Let scheduled callbacks run.
+  vim.wait(20)
+end
+
+function H.view()
+  return require("rift.view").get()
+end
+
+function H.keys(keys)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "x", false)
+  H.settle()
+end
+
+function H.panel_lines(v)
+  return vim.api.nvim_buf_get_lines((v or H.view()).panel_buf, 0, -1, false)
+end
+
+function H.paths(v)
+  v = v or H.view()
+  local out = {}
+  for _, f in ipairs(v.files) do
+    out[#out + 1] = f.status .. " " .. f.path .. (f.old_path and (" <- " .. f.old_path) or "")
+  end
+  table.sort(out)
+  return out
+end
+
+function H.buf_text(win)
+  return table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), "\n")
+end
+
+function H.find_line(v, pattern)
+  for i, l in ipairs(H.panel_lines(v)) do
+    if l:find(pattern) then
+      return i
+    end
+  end
+end
+
+--- Move the panel cursor to the first row matching `pattern`.
+function H.goto_row(v, pattern)
+  local lnum = H.find_line(v, pattern)
+  assert(lnum, "no panel row matching " .. pattern .. "\n" .. table.concat(H.panel_lines(v), "\n"))
+  vim.api.nvim_set_current_win(v.wins.panel)
+  vim.api.nvim_win_set_cursor(v.wins.panel, { lnum, 0 })
+end
+
+--- Close every rift view and get back to a single empty tab.
+function H.reset()
+  for _, v in ipairs(require("rift.view").all()) do
+    pcall(function()
+      v:close()
+    end)
+  end
+  H.settle()
+  vim.cmd("silent! tabonly!")
+  vim.cmd("silent! only!")
+  vim.cmd("enew!")
+  vim.cmd("silent! %bwipeout!")
+  vim.cmd("cd " .. vim.fn.fnameescape(H.tmp_root))
+end
+
+function H.open(dir, args)
+  vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  vim.cmd("Rift " .. (args or ""))
+  H.settle()
+  local v = H.view()
+  assert(v, "rift view did not open")
+  return v
+end
+
+-- Assertions ----------------------------------------------------------------------
+
+local function show(x)
+  return type(x) == "string" and x or vim.inspect(x)
+end
+
+function H.eq(expected, actual, msg)
+  if not vim.deep_equal(expected, actual) then
+    error(("%sexpected:\n%s\nactual:\n%s"):format(msg and (msg .. "\n") or "", show(expected), show(actual)), 2)
+  end
+end
+
+function H.ok(cond, msg)
+  if not cond then
+    error(msg or "expected a truthy value", 2)
+  end
+end
+
+function H.contains(haystack, needle, msg)
+  if type(haystack) == "table" then
+    haystack = table.concat(haystack, "\n")
+  end
+  if not haystack:find(needle, 1, true) then
+    error(("%sexpected to find %q in:\n%s"):format(msg and (msg .. "\n") or "", needle, haystack), 2)
+  end
+end
+
+function H.not_contains(haystack, needle, msg)
+  if type(haystack) == "table" then
+    haystack = table.concat(haystack, "\n")
+  end
+  if haystack:find(needle, 1, true) then
+    error(("%sdid not expect %q in:\n%s"):format(msg and (msg .. "\n") or "", needle, haystack), 2)
+  end
+end
+
+return H

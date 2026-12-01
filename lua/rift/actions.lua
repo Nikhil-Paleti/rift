@@ -1,0 +1,59 @@
+-- Named actions, used by keymaps and `require("rift").action(name)`.
+local util = require("rift.util")
+
+local M = {}
+
+local function view()
+  return require("rift.view").get()
+end
+
+M.list = {
+  select = { "open file / fold folder", function(v) v:select() end },
+  collapse = { "fold folder", function(v) v:collapse() end },
+  collapse_all = { "fold all", function(v) v:set_all_collapsed(true) end },
+  expand_all = { "unfold all", function(v) v:set_all_collapsed(false) end },
+  next_file = { "next file", function(v) v:next_file(1) end },
+  prev_file = { "previous file", function(v) v:next_file(-1) end },
+  next_commit = { "step to newer commit", function(v) v:step(1) end },
+  prev_commit = { "step to older commit", function(v) v:step(-1) end },
+  back = { "back to the whole range", function(v) v:back() end },
+  pick = { "pick what to compare", function(v) require("rift.picker").open(v) end },
+  toggle_merge_base = { "merge base ⇄ direct diff", function(v) v:toggle_merge_base() end },
+  toggle_tree = { "tree or flat list", function(v) v:toggle_tree() end },
+  history = {
+    "history of this file",
+    function(v)
+      local path = v:current_path()
+      if path then
+        v:load_history(path)
+      end
+    end,
+  },
+  open_commit = { "open whole commit", function(v) v:open_commit() end },
+  refresh = { "refresh", function(v) v:refresh() end },
+  goto_file = { "edit file in your last tab", function(v) v:goto_file() end },
+  copy_path = { "copy path", function(v) v:copy_path() end },
+  focus_panel = { "focus the panel", function(v) v:focus_panel() end },
+  toggle_panel = { "show / hide panel", function(v) v:toggle_panel() end },
+  close = { "close rift", function(v) v:close() end },
+  help = { "this help", function(v) require("rift.help").open(v) end },
+}
+
+function M.run(name)
+  local v = view()
+  local a = M.list[name]
+  if not a then
+    return util.warn("unknown action " .. tostring(name))
+  end
+  if not v then
+    return util.warn("not in a rift view")
+  end
+  a[2](v)
+end
+
+function M.describe(name)
+  local a = M.list[name]
+  return a and a[1] or name
+end
+
+return M
