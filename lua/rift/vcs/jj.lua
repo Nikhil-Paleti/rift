@@ -204,8 +204,119 @@ function Jj:commits(from, to, limit)
   return parse_log(res.stdout)
 end
 
-function Jj:log(limit)
-  return self:commits(nil, self.wc, limit)
+--- Where @ forked from trunk: (fork point id, trunk revset).
+function Jj:branch_base()
+  local trunk = self:trunk()
+  if not trunk then
+    return nil
+  end
+  local id = self:resolve(("fork_point(%s | %s)"):format(trunk, self.wc))
+  return id, trunk
+end
+
+--- The log the pickers and steppers use. Scoped to trunk()..@ by default.
+---@param opts? { all?: boolean }
+function Jj:log(opts)
+  opts = opts or {}
+  if not opts.all and config.options.scope == "branch" then
+    local base, trunk = self:branch_base()
+    if base then
+      return self:commits(base, self.wc, config.options.log_limit), { base = base, trunk = trunk }
+    end
+    return self:commits(nil, self.wc, config.options.scope_fallback), { fallback = true }
+  end
+  return self:commits(nil, self.wc, config.options.log_limit), { all = true }
+end
+
+-- Graph ----------------------------------------------------------------------
+
+local GRAPH_T = '"\\x1f" ++ ' .. table.concat({
+  "commit_id",
+  "change_id.shortest(8)",
+  'if(description, description.first_line(), "")',
+  "author.name()",
+  "committer.timestamp().ago()",
+  'local_bookmarks.map(|b| b.name()).join(" ")',
+  'remote_bookmarks.map(|b| b.name() ++ "@" ++ b.remote()).join(" ")',
+  'tags.map(|t| t.name()).join(" ")',
+  'parents.map(|c| c.commit_id()).join(" ")',
+  'if(current_working_copy, "1", "")',
+  'if(empty, "1", "")',
+  'if(immutable, "1", "")',
+  'if(conflict, "1", "")',
+  'if(divergent, "1", "")',
+}, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
+
+--- The commit graph drawn by jj, as rows of { graph, commit? }. Scoped to the
+--- fork point with trunk and everything of yours above it.
+---@param opts? { all?: boolean, revs?: string }
+---@return table[] rows, table info
+function Jj:graph(opts)
+  opts = opts or {}
+  local revset, info, limit = nil, nil, config.options.log_limit
+  if opts.revs then
+    revset, info = opts.revs, { revs = opts.revs }
+  elseif not opts.all and config.options.scope == "branch" then
+    local base, trunk = self:branch_base()
+    if base then
+      revset = ("%s::%s | ((%s:: & mutable()) ~ ::(%s))"):format(base, self.wc, base, trunk)
+      info = { base = base, trunk = trunk }
+    else
+      revset, info, limit = "::" .. self.wc, { fallback = true }, config.options.scope_fallback
+    end
+  else
+    revset, info = "::" .. self.wc, { all = true }
+  end
+  local res = self:run({
+    "log",
+    "-r",
+    revset,
+    "-n",
+    tostring(limit),
+    "--config",
+    "ui.graph.style=curved",
+    "-T",
+    GRAPH_T,
+  })
+  if res.code ~= 0 then
+    return {}, vim.tbl_extend("force", info, { error = util.first_line(res.stderr):gsub("^Error: ", "") })
+  end
+  local rows = {}
+  for _, line in ipairs(util.lines(res.stdout)) do
+    local graph, rest = line:match("^(.-)\31(.*)$")
+    if graph then
+      local f = vim.split(rest, SEP, { plain = true })
+      local remotes = {}
+      for r in (f[7] or ""):gmatch("%S+") do
+        if not r:match("@git$") then
+          remotes[#remotes + 1] = r
+        end
+      end
+      local c = {
+        id = f[1],
+        short = f[2],
+        subject = f[3] ~= "" and f[3] or nil,
+        author = f[4],
+        date = f[5],
+        bookmarks = f[6] ~= "" and f[6] or nil,
+        remotes = #remotes > 0 and table.concat(remotes, " ") or nil,
+        tags = f[8] ~= "" and f[8] or nil,
+        parents = vim.split(f[9] or "", " ", { trimempty = true }),
+        wc = f[10] == "1",
+        empty = f[11] == "1",
+        immutable = f[12] == "1",
+        conflict = f[13] == "1",
+        divergent = f[14] == "1",
+      }
+      c.head = c.wc
+      c.base = info.base ~= nil and c.id == info.base
+      c.merge = #c.parents > 1
+      rows[#rows + 1] = { graph = (graph:gsub("%s+$", "")), commit = c }
+    else
+      rows[#rows + 1] = { graph = (line:gsub("%s+$", "")) }
+    end
+  end
+  return rows, info
 end
 
 function Jj:refs()
@@ -275,14 +386,23 @@ function Jj:current_name()
   return "@"
 end
 
-function Jj:history(path, limit)
+---@param opts? { all?: boolean }
+function Jj:history(path, opts)
+  opts = opts or {}
+  local info, revs = { all = true }, "::" .. self.wc
+  if not opts.all and config.options.scope == "branch" then
+    local base, trunk = self:branch_base()
+    if base then
+      info, revs = { base = base, trunk = trunk }, base .. ".." .. self.wc
+    end
+  end
   local res = self:run({
     "log",
     "--no-graph",
     "-r",
-    ("::@ & files(%s)"):format(fileset(path)),
+    ("(%s) & files(%s)"):format(revs, fileset(path)),
     "-n",
-    tostring(limit or config.options.history_limit),
+    tostring(config.options.history_limit),
     "-T",
     -- One extra field: this file's summary line in each commit (status, renames).
     LOG_T:gsub(' %+%+ "\\x1e"$', "") .. (' ++ "\\x1f" ++ self.diff(%s).summary() ++ "\\x1e"'):format(vim.json.encode(fileset(path))),
@@ -306,7 +426,13 @@ function Jj:history(path, limit)
       out[#out + 1] = c
     end
   end
-  return out
+  return out, info
+end
+
+--- Full description.
+function Jj:message(id)
+  local res = self:run({ "log", "--no-graph", "-r", id, "-T", "description" })
+  return res.code == 0 and vim.trim(res.stdout) or ""
 end
 
 function Jj:show_cmd(id)

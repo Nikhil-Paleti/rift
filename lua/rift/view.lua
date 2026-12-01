@@ -713,15 +713,8 @@ function View:range_commits()
   end
   if #list == 0 then
     -- No commits in the view itself (working copy changes): step through
-    -- the branch instead.
-    local trunk = a:trunk()
-    local mb = trunk and a:resolve(trunk) and a:merge_base(assert(a:resolve(trunk)), r.head)
-    if mb then
-      list = a:commits(mb, r.head)
-    end
-    if #list == 0 then
-      list = a:commits(nil, r.head, 30)
-    end
+    -- the branch since its merge base instead.
+    list = a:log()
     if a.kind == "jj" then
       list = vim.tbl_filter(function(c)
         return c.id ~= a.wc
@@ -786,13 +779,14 @@ end
 
 --- Open one commit with a list of neighbours to step through with ]r/[r.
 ---@param commits table[] newest first (log order)
-function View:load_commit_in(commits, index)
+function View:load_commit_in(commits, index, path)
   local oldest_first = reverse(commits)
   local i = #commits - index + 1
   self.steps = { commits = oldest_first, index = i, base_spec = nil }
   local c = oldest_first[i]
   self:load({ kind = "commit", id = c.id, short = c.short, subject = c.subject, author = c.author, date = c.date }, {
     keep_steps = true,
+    path = path,
   })
 end
 
@@ -834,11 +828,12 @@ function View:load_history(path, opts)
       self.error = err
       return self:render()
     end
-    local entries = a:history(path)
+    local entries, info = a:history(path, { all = self.history_all })
     if gen ~= self.gen or not self:valid() then
       return
     end
     self.history.entries = entries
+    self.history.info = info or {}
     local target = 1
     if keep_id then
       for i, e in ipairs(entries) do
@@ -946,6 +941,15 @@ function View:open_commit()
     keep_steps = true,
     path = e.path,
   })
+end
+
+--- Widen file history to all of it, or narrow it back to the branch.
+function View:widen()
+  if self.mode ~= "history" or not self.history then
+    return util.notify("W widens file history to all commits")
+  end
+  self.history_all = not self.history_all
+  self:load_history(self.history.path, { back = self.history.back })
 end
 
 -- Misc actions --------------------------------------------------------------------------

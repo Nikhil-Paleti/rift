@@ -304,8 +304,15 @@ local function render_history(b, view)
   b:add(line)
   if h.entries then
     local n = #h.entries
+    local info = h.info or {}
+    local scope = info.base and (" since " .. info.trunk) or ""
     local follow = view.adapter.kind == "git" and " · follows renames" or ""
-    b:add({ { " " }, { n .. (n == 1 and " commit" or " commits") .. follow, "RiftDim" } })
+    b:add({ { " " }, { n .. (n == 1 and " commit" or " commits") .. scope .. follow, "RiftDim" } })
+    if info.base then
+      b:add({ { " " }, { "W", "RiftKey" }, { " all history", "RiftDim" } })
+    elseif info.all and view.history_all then
+      b:add({ { " " }, { "W", "RiftKey" }, { " this branch only", "RiftDim" } })
+    end
   end
   b:blank()
   if view.error then
@@ -317,7 +324,8 @@ local function render_history(b, view)
     return
   end
   if #h.entries == 0 then
-    b:add({ { " " }, { "No commits touch this file", "RiftDim" } })
+    local info = h.info or {}
+    b:add({ { " " }, { info.base and ("No commits since " .. info.trunk .. " touch this file") or "No commits touch this file", "RiftDim" } })
     return
   end
   for i, e in ipairs(h.entries) do
@@ -341,6 +349,30 @@ end
 
 -- Public ------------------------------------------------------------------------
 
+M.builder = builder
+
+--- Write a builder's lines and highlights into `buf`.
+function M.write(buf, b, namespace)
+  namespace = namespace or ns
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, b.lines)
+  vim.bo[buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(buf, namespace, 0, -1)
+  for _, m in ipairs(b.marks) do
+    local row, s, e, hl, right = m[1], m[2], m[3], m[4], m[5]
+    if right then
+      if #right > 0 then
+        vim.api.nvim_buf_set_extmark(buf, namespace, row, 0, { virt_text = right, virt_text_pos = "right_align", hl_mode = "combine" })
+      end
+    else
+      vim.api.nvim_buf_set_extmark(buf, namespace, row, s, { end_col = e, hl_group = hl })
+    end
+  end
+end
+
+M.STATUS_HL = STATUS_HL
+M.counts = counts
+
 local function panel_winbar(view)
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
@@ -363,20 +395,7 @@ function M.render(view)
     header_compare(b, view)
     render_files(b, view)
   end
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, b.lines)
-  vim.bo[buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  for _, m in ipairs(b.marks) do
-    local row, s, e, hl, right = m[1], m[2], m[3], m[4], m[5]
-    if right then
-      if #right > 0 then
-        vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = right, virt_text_pos = "right_align", hl_mode = "combine" })
-      end
-    else
-      vim.api.nvim_buf_set_extmark(buf, ns, row, s, { end_col = e, hl_group = hl })
-    end
-  end
+  M.write(buf, b)
   view.line_map = b.map
   local win = view.wins and view.wins.panel
   if win and vim.api.nvim_win_is_valid(win) then

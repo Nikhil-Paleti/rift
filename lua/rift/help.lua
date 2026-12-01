@@ -8,13 +8,13 @@ local ns = api.nvim_create_namespace("rift_help")
 
 local GROUPS = {
   { "Files", { "select", "collapse", "next_file", "prev_file", "collapse_all", "expand_all", "toggle_tree", "goto_file", "copy_path" } },
-  { "Revisions", { "pick", "toggle_merge_base", "next_commit", "prev_commit", "back", "history", "open_commit" } },
+  { "Revisions", { "pick", "toggle_merge_base", "next_commit", "prev_commit", "back", "history", "open_commit", "widen", "log" } },
   { "View", { "refresh", "focus_panel", "toggle_panel", "close", "help" } },
 }
 
-local function keys_for(action)
+local function keys_for(action, scopes)
   local out = {}
-  for _, scope in ipairs({ "panel", "diff" }) do
+  for _, scope in ipairs(scopes) do
     for lhs, a in pairs(config.options.keymaps[scope]) do
       if a == action and not vim.tbl_contains(out, lhs) and lhs ~= "<2-LeftMouse>" then
         out[#out + 1] = lhs
@@ -27,33 +27,40 @@ local function keys_for(action)
   return out
 end
 
-function M.lines()
+--- spec: { groups, scopes, describe, footer? } (defaults: the diff view's keys).
+function M.lines(spec)
+  spec = spec or {}
+  local groups = spec.groups or GROUPS
+  local scopes = spec.scopes or { "panel", "diff" }
+  local describe = spec.describe or actions.describe
   local lines, marks = {}, {}
   local key_w = 16
-  for gi, g in ipairs(GROUPS) do
+  for gi, g in ipairs(groups) do
     if gi > 1 then
       lines[#lines + 1] = ""
     end
     lines[#lines + 1] = " " .. g[1]
     marks[#marks + 1] = { #lines - 1, 1, #lines[#lines], "RiftHelpSection" }
     for _, action in ipairs(g[2]) do
-      local keys = keys_for(action)
+      local keys = keys_for(action, scopes)
       if #keys > 0 then
         local k = table.concat(keys, " ")
-        local line = "   " .. k .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(k))) .. actions.describe(action)
+        local line = "   " .. k .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(k))) .. describe(action)
         lines[#lines + 1] = line
         marks[#marks + 1] = { #lines - 1, 3, 3 + #k, "RiftHelpKey" }
       end
     end
   end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = "   ]c [c" .. string.rep(" ", key_w - 5) .. "next / previous hunk (Vim)"
-  marks[#marks + 1] = { #lines - 1, 3, 8, "RiftHelpKey" }
+  for _, extra in ipairs(spec.extra or (spec.groups and {} or { { "]c [c", "next / previous hunk (Vim)" } })) do
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "   " .. extra[1] .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(extra[1]))) .. extra[2]
+    marks[#marks + 1] = { #lines - 1, 3, 3 + #extra[1], "RiftHelpKey" }
+  end
   return lines, marks
 end
 
-function M.open()
-  local lines, marks = M.lines()
+function M.open(_, spec)
+  local lines, marks = M.lines(spec)
   local width = 0
   for _, l in ipairs(lines) do
     width = math.max(width, vim.fn.strdisplaywidth(l))

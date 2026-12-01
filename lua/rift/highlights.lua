@@ -34,6 +34,12 @@ local links = {
   RiftHelpKey = "Special",
   RiftBorder = "FloatBorder",
   RiftDot = "Comment",
+  RiftGraph = "Comment",
+  RiftGraphNode = "Identifier",
+  RiftGraphTrunk = "Comment",
+  RiftTagRemote = "DiagnosticInfo",
+  RiftTagTag = "DiagnosticWarn",
+  RiftBase = "DiagnosticHint",
 }
 
 local function get(name)
@@ -56,6 +62,7 @@ function M.setup()
   local accent = get("Constant").fg or get("Title").fg
   vim.api.nvim_set_hl(0, "RiftAccent", { fg = accent, default = true })
   vim.api.nvim_set_hl(0, "RiftCurrent", { fg = accent, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "RiftGraphHead", { fg = accent, bold = true, default = true })
   vim.api.nvim_set_hl(0, "RiftStrong", { fg = get("Normal").fg, bold = true, default = true })
   vim.api.nvim_set_hl(0, "RiftBrandBold", { fg = get("Function").fg, bold = true, default = true })
 end

@@ -9,6 +9,7 @@ vim.cmd("runtime plugin/rift.lua")
 local errors = {}
 local real_notify = vim.notify
 vim.notify = function(msg, level)
+  table.insert(require("tests.helpers").notes, msg)
   if level == vim.log.levels.ERROR then
     errors[#errors + 1] = msg
   end
@@ -26,6 +27,7 @@ for _, file in ipairs(files) do
     local full = name .. " › " .. case[1]
     if not filter or full:find(filter, 1, true) then
       errors = {}
+      require("tests.helpers").notes = {}
       local ok, err = xpcall(case[2], debug.traceback)
       if ok and #errors > 0 then
         ok, err = false, "errors were reported:\n" .. table.concat(errors, "\n")

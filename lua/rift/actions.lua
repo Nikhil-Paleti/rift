@@ -30,6 +30,8 @@ M.list = {
     end,
   },
   open_commit = { "open whole commit", function(v) v:open_commit() end },
+  widen = { "file history: all ⇄ this branch", function(v) v:widen() end },
+  log = { "commit graph of this branch", function(v) require("rift.log").open({ adapter = v.adapter }) end },
   refresh = { "refresh", function(v) v:refresh() end },
   goto_file = { "edit file in your last tab", function(v) v:goto_file() end },
   copy_path = { "copy path", function(v) v:copy_path() end },

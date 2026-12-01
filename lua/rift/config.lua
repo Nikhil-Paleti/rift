@@ -20,8 +20,14 @@ M.defaults = {
   },
   -- Where the cursor goes when a file is selected in the panel: "panel" | "diff".
   focus = "panel",
-  log_limit = 300, -- commits listed in the commit pickers
-  history_limit = 500, -- commits listed in file history
+  -- How far back logs, pickers, file history and commit stepping look.
+  -- "branch": only the current branch since its merge base with trunk
+  -- (jj: trunk()..@), which stays fast in a huge monorepo. "all": the whole
+  -- history, up to log_limit. `W` widens a single view either way.
+  scope = "branch", -- "branch" | "all"
+  scope_fallback = 50, -- commits shown when there is no trunk to scope to
+  log_limit = 300, -- most commits listed when widened to all history
+  history_limit = 500, -- most commits in a widened file history
   max_file_size = 4 * 1024 * 1024, -- bigger files show a placeholder instead of content
   icons = {
     -- nil: use mini.icons / nvim-web-devicons when installed
@@ -49,6 +55,8 @@ M.defaults = {
       ["i"] = "toggle_tree",
       ["H"] = "history",
       ["O"] = "open_commit",
+      ["W"] = "widen",
+      ["L"] = "log",
       ["R"] = "refresh",
       ["gf"] = "goto_file",
       ["y"] = "copy_path",
@@ -64,6 +72,26 @@ M.defaults = {
       ["<leader>b"] = "toggle_panel",
       ["<leader>p"] = "pick",
       ["g?"] = "help",
+    },
+    -- The commit graph (:RiftLog).
+    log = {
+      ["<CR>"] = "open",
+      ["o"] = "open",
+      ["<2-LeftMouse>"] = "open",
+      ["e"] = "edit",
+      ["n"] = "new",
+      ["C"] = "finish",
+      ["A"] = "abort",
+      ["u"] = "undo",
+      ["."] = "menu",
+      ["W"] = "widen",
+      ["/"] = "revs",
+      ["y"] = "copy",
+      ["J"] = "next",
+      ["K"] = "prev",
+      ["R"] = "refresh",
+      ["q"] = "close",
+      ["?"] = "help",
     },
     -- Only on read-only revision buffers (never on your real files).
     scratch = {

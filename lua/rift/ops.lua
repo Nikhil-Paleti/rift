@@ -1,0 +1,380 @@
+-- Repository operations that change history: edit a commit, finish or abort
+-- that edit, start a new change, undo. Shared by the log and status views.
+--
+-- Editing a commit means different things in the two tools:
+--   jj   `jj edit <rev>`: the commit becomes @ and its descendants follow your
+--        changes automatically. Finishing goes back to where you were;
+--        aborting restores the operation log to before the edit.
+--   git  an interactive rebase that stops at the commit (`edit` in the todo).
+--        Finishing amends your changes into it and continues the rebase;
+--        aborting runs `git rebase --abort`.
+local util = require("rift.util")
+
+local M = {}
+
+--- jj edits in progress, by repo root: { target, back, back_parent, op, short, subject }.
+M.edits = {}
+
+--- Ask a yes/no question. Tests replace this.
+function M.confirm(msg)
+  return vim.fn.confirm(msg, "&Yes\n&No", 2) == 1
+end
+
+--- Reload buffers changed on disk and refresh every rift window. Logs move
+--- their cursor to the new HEAD / @.
+function M.refresh_all()
+  pcall(vim.cmd, "checktime")
+  for _, v in ipairs(require("rift.view").all()) do
+    if v:valid() then
+      v:refresh()
+    end
+  end
+  for _, l in ipairs(require("rift.log").all()) do
+    l:refresh({ focus_head = true })
+  end
+end
+
+local function fail(what, res)
+  local msg = util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^Error: ", "")
+  util.warn(what .. ": " .. msg)
+end
+
+local function exists(path)
+  return vim.uv.fs_stat(path) ~= nil
+end
+
+local function read(path)
+  local fh = io.open(path)
+  if not fh then
+    return nil
+  end
+  local s = fh:read("*a")
+  fh:close()
+  return vim.trim(s)
+end
+
+-- git ---------------------------------------------------------------------------
+
+local function git_path(a, name)
+  local res = a:run({ "rev-parse", "--git-path", name })
+  local p = vim.trim(res.stdout)
+  if p:sub(1, 1) ~= "/" then
+    p = a.root .. "/" .. p
+  end
+  return p
+end
+
+local function git_commit_info(a, rev)
+  local res = a:run({ "log", "-1", "--format=%H%x1f%h%x1f%s", rev })
+  local id, short, subject = unpack(vim.split(vim.trim(res.stdout), "\31", { plain = true }))
+  return { id = id, short = short, subject = subject }
+end
+
+--- The rebase git is in the middle of, if any.
+local function git_state(a)
+  local dir = git_path(a, "rebase-merge")
+  if not exists(dir) then
+    dir = git_path(a, "rebase-apply")
+    if not exists(dir) then
+      return nil
+    end
+  end
+  local st = { kind = "rebase", dir = dir }
+  st.branch = (read(dir .. "/head-name") or ""):gsub("^refs/heads/", "")
+  local u = a:run({ "diff", "--name-only", "--diff-filter=U" })
+  st.conflicts = #util.lines(u.stdout)
+  st.editing = exists(dir .. "/amend") and st.conflicts == 0
+  if st.editing then
+    st.target = git_commit_info(a, "HEAD")
+  else
+    local stopped = read(dir .. "/stopped-sha")
+    st.target = stopped and git_commit_info(a, stopped) or nil
+  end
+  return st
+end
+
+local SEQ_EDITOR = [[
+awk -v full="$RIFT_EDIT_SHA" '($1 == "pick" || $1 == "p") && index(full, $2) == 1 { $1 = "edit" } { print }' "$1" > "$1.rift" && mv "$1.rift" "$1"
+]]
+
+local function sequence_editor()
+  if not M._seq_editor or not exists(M._seq_editor) then
+    local path = vim.fn.tempname() .. "-rift-edit.sh"
+    vim.fn.writefile(vim.split(SEQ_EDITOR, "\n"), path)
+    M._seq_editor = path
+  end
+  return "sh " .. vim.fn.shellescape(M._seq_editor)
+end
+
+local function git_edit(a, c)
+  if git_state(a) then
+    return util.warn("a rebase is already in progress: finish it with C or abort it with A")
+  end
+  if c.head then
+    return util.notify(("%s is HEAD already: change files and commit with --amend"):format(c.short))
+  end
+  if a:run({ "merge-base", "--is-ancestor", c.id, "HEAD" }).code ~= 0 then
+    return util.warn(c.short .. " is not on your branch")
+  end
+  local args = { "rebase", "--interactive", "--autostash" }
+  local merges = a:run({ "rev-list", "--merges", "-n", "1", c.id .. "..HEAD" })
+  if vim.trim(merges.stdout) ~= "" then
+    args[#args + 1] = "--rebase-merges"
+  end
+  local parents = c.parents or {}
+  args[#args + 1] = parents[1] or "--root"
+  local res = a:run(args, {
+    env = { GIT_SEQUENCE_EDITOR = sequence_editor(), GIT_EDITOR = "true", RIFT_EDIT_SHA = c.id },
+  })
+  local st = git_state(a)
+  if not (st and st.editing) then
+    if res.code ~= 0 then
+      fail("couldn't start the edit", res)
+    else
+      util.warn("git didn't stop at " .. c.short)
+    end
+    return M.refresh_all()
+  end
+  util.notify(("editing %s %s: change files, then C amends and finishes, A aborts"):format(c.short, c.subject or ""))
+  M.refresh_all()
+end
+
+local function git_finish(a)
+  local st = git_state(a)
+  if not st then
+    return util.notify("no edit in progress")
+  end
+  if st.conflicts > 0 then
+    return util.warn(("%d conflicted %s: resolve and stage them, then press C"):format(st.conflicts, st.conflicts == 1 and "file" or "files"))
+  end
+  local env = { GIT_EDITOR = "true" }
+  local changed = a:run({ "diff", "--name-only", "HEAD" })
+  local n = #util.lines(changed.stdout)
+  if n > 0 then
+    local add = a:run({ "add", "--update" })
+    if add.code ~= 0 then
+      return fail("couldn't stage your changes", add)
+    end
+    if st.editing then
+      local amend = a:run({ "commit", "--amend", "--no-edit" }, { env = env })
+      if amend.code ~= 0 then
+        return fail("couldn't amend " .. (st.target and st.target.short or "the commit"), amend)
+      end
+    end
+  end
+  local res = a:run({ "rebase", "--continue" }, { env = env })
+  local after = git_state(a)
+  if after then
+    if after.conflicts > 0 then
+      util.warn(("the rebase stopped on %d conflicted %s"):format(after.conflicts, after.conflicts == 1 and "file" or "files"))
+    elseif res.code ~= 0 then
+      fail("the rebase stopped", res)
+    end
+  elseif res.code ~= 0 then
+    fail("couldn't finish", res)
+  else
+    local what = st.target and st.target.short or "the commit"
+    util.notify(n > 0 and ("amended %d %s into %s and finished"):format(n, n == 1 and "file" or "files", what) or ("finished editing " .. what))
+  end
+  M.refresh_all()
+end
+
+local function git_abort(a)
+  local st = git_state(a)
+  if not st then
+    return util.notify("no edit in progress")
+  end
+  if not M.confirm("Abort the rebase? Changes made since it started are dropped.") then
+    return
+  end
+  local res = a:run({ "rebase", "--abort" })
+  if res.code ~= 0 then
+    fail("couldn't abort", res)
+  else
+    util.notify("aborted, back to " .. (st.branch ~= "" and st.branch or "where you were"))
+  end
+  M.refresh_all()
+end
+
+-- jj ------------------------------------------------------------------------------
+-- Commands that change the repo run with a snapshot (the `true` argument):
+-- with --ignore-working-copy jj wouldn't update the files on disk.
+
+local function jj_change(a, rev)
+  local res = a:run({ "log", "--no-graph", "-r", rev, "-T", 'change_id ++ "\\n"' })
+  if res.code ~= 0 then
+    return nil
+  end
+  return util.lines(res.stdout)[1]
+end
+
+local function jj_op(a)
+  local res = a:run({ "op", "log", "-n", "1", "--no-graph", "-T", 'id ++ "\\n"' })
+  return util.lines(res.stdout)[1]
+end
+
+local function jj_state(a)
+  local e = M.edits[a.root]
+  if not e then
+    return nil
+  end
+  if jj_change(a, "@") ~= e.target then
+    M.edits[a.root] = nil
+    return nil
+  end
+  return { kind = "edit", target = { short = e.short, subject = e.subject }, back = e.back_short, editing = true, conflicts = 0 }
+end
+
+local function jj_edit(a, c)
+  if c.wc then
+    return util.notify(c.short .. " is your working copy already")
+  end
+  if c.immutable then
+    return util.warn(c.short .. " is immutable (it's on trunk): n starts a new change on top of it instead")
+  end
+  local ok, err = a:snapshot()
+  if not ok then
+    return util.warn(err)
+  end
+  local op = jj_op(a)
+  local back = jj_change(a, "@")
+  local back_parent = jj_change(a, "@-")
+  local target = jj_change(a, c.id)
+  local res = a:run({ "edit", c.id }, true)
+  if res.code ~= 0 then
+    fail("couldn't edit " .. c.short, res)
+    return M.refresh_all()
+  end
+  local prev = M.edits[a.root]
+  M.edits[a.root] = {
+    target = target,
+    -- Editing again from inside an edit keeps the original place to go back to.
+    back = prev and prev.back or back,
+    back_short = prev and prev.back_short or (back and back:sub(1, 8)),
+    back_parent = prev and prev.back_parent or back_parent,
+    op = prev and prev.op or op,
+    short = c.short,
+    subject = c.subject,
+  }
+  util.notify(("editing %s %s: your changes go straight into it, C goes back, A undoes the edit"):format(c.short, c.subject or ""))
+  M.refresh_all()
+end
+
+local function jj_finish(a)
+  local e = M.edits[a.root]
+  if not (e and jj_state(a)) then
+    return util.notify("no edit in progress")
+  end
+  a:snapshot()
+  local res
+  local back_alive = e.back and e.back ~= e.target and jj_change(a, e.back)
+  if back_alive then
+    res = a:run({ "edit", e.back }, true)
+  else
+    res = a:run({ "new", e.back_parent or e.target }, true)
+  end
+  if res.code ~= 0 then
+    fail("couldn't go back", res)
+  else
+    M.edits[a.root] = nil
+    util.notify(("finished editing %s"):format(e.short))
+  end
+  M.refresh_all()
+end
+
+local function jj_abort(a)
+  local e = M.edits[a.root]
+  if not (e and jj_state(a)) then
+    return util.notify("no edit in progress")
+  end
+  if not M.confirm(("Undo the edit of %s? Every change made since it started is dropped."):format(e.short)) then
+    return
+  end
+  local res = a:run({ "op", "restore", e.op }, true)
+  if res.code ~= 0 then
+    fail("couldn't undo the edit", res)
+  else
+    M.edits[a.root] = nil
+    util.notify("undid the edit of " .. e.short)
+  end
+  M.refresh_all()
+end
+
+-- Public -----------------------------------------------------------------------------
+
+--- What's in progress: nil, or { kind, editing, conflicts, target = { short, subject }, back? }.
+function M.state(a)
+  if a.kind == "jj" then
+    return jj_state(a)
+  end
+  return git_state(a)
+end
+
+--- Start editing commit `c` (a graph commit).
+function M.edit(a, c)
+  util.spawn(function()
+    if a.kind == "jj" then
+      jj_edit(a, c)
+    else
+      git_edit(a, c)
+    end
+  end)
+end
+
+function M.finish(a)
+  util.spawn(function()
+    if a.kind == "jj" then
+      jj_finish(a)
+    else
+      git_finish(a)
+    end
+  end)
+end
+
+function M.abort(a)
+  util.spawn(function()
+    if a.kind == "jj" then
+      jj_abort(a)
+    else
+      git_abort(a)
+    end
+  end)
+end
+
+--- jj: start a new empty change on top of `c`.
+function M.new(a, c)
+  if a.kind ~= "jj" then
+    return util.notify("git has no new-on-top: e edits a commit in place")
+  end
+  util.spawn(function()
+    a:snapshot()
+    local res = a:run({ "new", c.id }, true)
+    if res.code ~= 0 then
+      fail("couldn't start a new change", res)
+    else
+      M.edits[a.root] = nil
+      util.notify("new change on top of " .. c.short)
+    end
+    M.refresh_all()
+  end)
+end
+
+--- jj: undo the last operation.
+function M.undo(a)
+  if a.kind ~= "jj" then
+    return util.notify("undo in git is coming with the commit actions")
+  end
+  util.spawn(function()
+    a:snapshot()
+    local res = a:run({ "undo" }, true)
+    if res.code ~= 0 then
+      fail("couldn't undo", res)
+    else
+      local msg = util.first_line(res.stderr ~= "" and res.stderr or res.stdout)
+      util.notify(msg ~= "" and msg:gsub("^Undid", "undid") or "undid the last operation")
+    end
+    M.refresh_all()
+  end)
+end
+
+return M

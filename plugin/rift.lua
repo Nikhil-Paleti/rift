@@ -25,6 +25,16 @@ vim.api.nvim_create_user_command("RiftHistory", function(o)
   rift().history(o.args ~= "" and o.args or nil)
 end, { nargs = "?", complete = "file", desc = "rift: history of a file (default: current buffer)" })
 
+vim.api.nvim_create_user_command("RiftLog", function(o)
+  rift().log({ revs = o.args ~= "" and o.args or nil })
+end, {
+  nargs = "*",
+  desc = "rift: commit graph of this branch from its merge base (or a revset / range)",
+  complete = function(lead)
+    return rift().complete(lead)
+  end,
+})
+
 vim.api.nvim_create_user_command("RiftClose", function()
   rift().close()
 end, { desc = "rift: close the rift tab" })

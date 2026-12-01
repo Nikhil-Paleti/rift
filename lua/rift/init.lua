@@ -34,6 +34,11 @@ local function detect(opts)
   return a
 end
 
+M._detect = function(opts)
+  ensure_setup()
+  return detect(opts)
+end
+
 local function new_view(opts)
   ensure_setup()
   local a = detect(opts)
@@ -48,24 +53,32 @@ end
 
 --- Open rift. `what` is a spec table or a string like "main...", "HEAD~3..HEAD".
 ---@param what? string|table
----@param opts? { adapter?: table }
+---@param opts? { adapter?: table, path?: string }
 ---@return table? view
 function M.open(what, opts)
   local spec = type(what) == "table" and what or require("rift.spec").parse(what or "")
   local view = new_view(opts)
   if view then
-    view:load(spec)
+    view:load(spec, { path = opts and opts.path })
   end
   return view
 end
 
 --- Open one commit out of a log list, ready to step with ]r / [r.
+---@param opts? { adapter?: table, path?: string }
 function M.open_commit(commits, index, opts)
   local view = new_view(opts)
   if view then
-    view:load_commit_in(commits, index)
+    view:load_commit_in(commits, index, opts and opts.path)
   end
   return view
+end
+
+--- The commit graph of this branch, from its merge base with trunk.
+---@param opts? { adapter?: table, revs?: string }
+function M.log(opts)
+  ensure_setup()
+  return require("rift.log").open(opts)
 end
 
 --- History of one file (repo-relative or absolute path; defaults to the current buffer).
@@ -107,7 +120,7 @@ function M.pick(opts)
 end
 
 function M.close()
-  local v = require("rift.view").get()
+  local v = require("rift.view").get() or require("rift.log").get()
   if v then
     v:close()
   end

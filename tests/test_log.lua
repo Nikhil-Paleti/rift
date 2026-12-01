@@ -1,0 +1,342 @@
+local H = require("tests.helpers")
+local api = vim.api
+
+local function git(dir, cmd)
+  return H.sh(dir, "git " .. cmd)
+end
+
+local function jj(dir, cmd)
+  return H.sh(dir, "jj --no-pager --color=never " .. cmd .. " 2>/dev/null")
+end
+
+local cases = {
+  {
+    "git: the graph starts at the merge base and lands on HEAD",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      local lines = H.log_lines(l)
+      H.contains(lines, "⎇ feature  3 commits since origin/main")
+      H.contains(lines, "@ ")
+      H.contains(lines, "init  merge base")
+      H.contains(lines, "origin/feature")
+      H.not_contains(lines, "main-2")
+      local c = l:commit_at()
+      H.eq("f3", c.subject)
+      H.contains(H.preview_lines(l), "A src/new.lua")
+      H.contains(vim.wo[l.win].winbar, "since origin/main")
+    end,
+  },
+  {
+    "git: the commit pane follows the cursor and shows the message and files",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      local p = H.preview_lines(l)
+      H.contains(p, "f2")
+      H.contains(p, "R docs/manual.md ← docs/guide.md")
+      H.keys("J")
+      H.eq("f1", l:commit_at().subject)
+      H.keys("K")
+      H.eq("f2", l:commit_at().subject)
+    end,
+  },
+  {
+    "git: W widens to all history and back",
+    function()
+      local l = H.open_log(H.git_repo())
+      vim.api.nvim_set_current_win(l.win)
+      H.keys("W")
+      H.contains(H.log_lines(l), "all history")
+      H.not_contains(H.log_lines(l), "merge base")
+      H.keys("W")
+      H.contains(H.log_lines(l), "3 commits since origin/main")
+    end,
+  },
+  {
+    "git: a range or revset narrows the log, W resets it",
+    function()
+      local l = H.open_log(H.git_repo(), "HEAD~1..HEAD")
+      local lines = H.log_lines(l)
+      H.contains(lines, "range HEAD~1..HEAD")
+      H.contains(lines, "f3")
+      H.not_contains(lines, "f2")
+      vim.api.nvim_set_current_win(l.win)
+      H.keys("W")
+      H.contains(H.log_lines(l), "since origin/main")
+    end,
+  },
+  {
+    "git: enter opens the commit's diff, ]r steps, q comes back to the log",
+    function()
+      local l = H.open_log(H.git_repo())
+      local log_tab = l.tab
+      H.log_goto(l, "f2")
+      H.keys("<CR>")
+      local v = H.view()
+      H.ok(v, "diff view opened")
+      H.eq({ "R docs/manual.md <- docs/guide.md" }, H.paths(v))
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("]r")
+      H.eq({ "A src/new.lua" }, H.paths(v))
+      H.keys("q")
+      H.eq(log_tab, api.nvim_get_current_tabpage())
+      H.ok(require("rift.log").get(), "log still open")
+    end,
+  },
+  {
+    "git: enter on a file in the commit pane opens the diff at that file",
+    function()
+      local dir = H.git_repo()
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 9\nend\nreturn M\n")
+      H.write(dir, "src/extra.lua", "x\n")
+      git(dir, "add -A && git commit -qm two-files")
+      local l = H.open_log(dir)
+      H.log_goto(l, "two-files")
+      api.nvim_set_current_win(l.pwin)
+      for i, line in ipairs(H.preview_lines(l)) do
+        if line:find("extra.lua", 1, true) then
+          api.nvim_win_set_cursor(l.pwin, { i, 0 })
+        end
+      end
+      H.keys("<CR>")
+      local v = H.view()
+      H.eq("src/extra.lua", v.files[v.current].path)
+    end,
+  },
+  {
+    "git: e stops a rebase at the commit, C amends the changes and finishes",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f1")
+      H.keys("e")
+      H.settle()
+      local lines = H.log_lines(l)
+      H.contains(lines, "✎ editing")
+      H.contains(lines, "f1")
+      H.contains(lines, "C amend your changes and finish")
+      -- The working tree is at f1 (your own edits were stashed away).
+      H.eq("return { a = 1 }\n", H.read(dir, "src/util.lua"))
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 3\nend\nreturn M\n")
+      vim.api.nvim_set_current_win(l.win)
+      H.keys("C")
+      H.settle()
+      H.not_contains(H.log_lines(l), "editing")
+      H.eq("f3", git(dir, "log -1 --format=%s"))
+      H.eq("feature", git(dir, "symbolic-ref --short HEAD"))
+      H.contains(git(dir, "show HEAD~2:src/app.lua"), "return 3")
+      H.eq("f1", git(dir, "log -1 --format=%s HEAD~2"))
+      -- Your uncommitted edits came back, untracked files were left alone.
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.eq("scratch\n", H.read(dir, "notes.txt"))
+      H.contains(H.log_lines(l), "3 commits since origin/main")
+    end,
+  },
+  {
+    "git: A aborts the edit after asking",
+    function()
+      local dir = H.git_repo()
+      local head = git(dir, "rev-parse HEAD")
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      H.keys("e")
+      H.settle()
+      H.contains(H.log_lines(l), "✎ editing")
+      local asked = H.answer(true, function()
+        H.keys("A")
+        H.settle()
+      end)
+      H.eq(1, #asked)
+      H.not_contains(H.log_lines(l), "editing")
+      H.eq(head, git(dir, "rev-parse HEAD"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: saying no to A keeps the edit going",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      H.keys("e")
+      H.settle()
+      H.answer(false, function()
+        H.keys("A")
+        H.settle()
+      end)
+      H.contains(H.log_lines(l), "✎ editing")
+      H.answer(true, function()
+        H.keys("A")
+        H.settle()
+      end)
+    end,
+  },
+  {
+    "git: e on HEAD or on the merge base explains instead of rebasing",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f3")
+      H.keys("e")
+      H.contains(table.concat(H.notes, "\n"), "is HEAD already")
+      H.log_goto(l, "init")
+      H.keys("e")
+      H.contains(table.concat(H.notes, "\n"), "is the merge base")
+      H.eq(nil, require("rift.ops").state(l.adapter))
+    end,
+  },
+  {
+    "git: the menu lists the commit's actions",
+    function()
+      local l = H.open_log(H.git_repo())
+      local real = vim.ui.select
+      local seen
+      vim.ui.select = function(items, opts, cb)
+        seen = vim.tbl_map(function(it)
+          return opts.format_item(it)
+        end, items)
+        cb(nil)
+      end
+      H.keys(".")
+      vim.ui.select = real
+      H.ok(seen, "menu opened")
+      H.contains(seen, "open its diff")
+      H.contains(seen, "edit it")
+      H.contains(seen, "copy commit id")
+    end,
+  },
+  {
+    "git: q closes the log and returns to the previous tab",
+    function()
+      local start = api.nvim_get_current_tabpage()
+      local l = H.open_log(H.git_repo())
+      api.nvim_set_current_win(l.win)
+      H.keys("q")
+      H.eq(nil, require("rift.log").get())
+      H.eq(start, api.nvim_get_current_tabpage())
+    end,
+  },
+  {
+    "git: on trunk itself the log shows just the merge base",
+    function()
+      local dir = H.git_repo()
+      git(dir, "stash -u -q && git checkout -q main")
+      local l = H.open_log(dir)
+      local lines = H.log_lines(l)
+      H.contains(lines, "0 commits since origin/main")
+      H.contains(lines, "main-2")
+      H.contains(lines, "merge base")
+    end,
+  },
+  {
+    "git: history and pickers stay on the branch, with a way to widen",
+    function()
+      local dir = H.git_repo()
+      vim.cmd("cd " .. dir)
+      vim.cmd("RiftHistory src/app.lua")
+      H.settle()
+      local v = H.view()
+      H.eq(1, #v.history.entries)
+      H.contains(H.panel_lines(v), "1 commit since origin/main")
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("W")
+      H.eq(2, #v.history.entries)
+      H.keys("W")
+      H.eq(1, #v.history.entries)
+    end,
+  },
+}
+
+if vim.fn.executable("jj") == 1 then
+  vim.list_extend(cases, {
+    {
+      "jj: the graph starts at the fork point with trunk",
+      function()
+        local l = H.open_log(H.jj_repo())
+        local lines = H.log_lines(l)
+        H.contains(lines, "rift · log · jj")
+        H.contains(lines, "⎇ feature  4 commits since main")
+        H.contains(lines, "init  merge base")
+        H.contains(lines, "f3  feature")
+        H.not_contains(lines, "main-2")
+        H.ok(l:commit_at().wc, "cursor on @")
+        H.contains(H.preview_lines(l), "M src/util.lua")
+      end,
+    },
+    {
+      "jj: e makes the commit @, edits land in it, C goes back",
+      function()
+        local dir = H.jj_repo()
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        H.keys("e")
+        H.settle()
+        H.eq("f1", jj(dir, "log --no-graph -r @ -T description"))
+        local lines = H.log_lines(l)
+        H.contains(lines, "✎ editing")
+        H.contains(lines, "C done, back to")
+        H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 3\nend\nreturn M\n")
+        api.nvim_set_current_win(l.win)
+        H.keys("C")
+        H.settle()
+        H.not_contains(H.log_lines(l), "editing")
+        -- Back on the change you were on, with its edits; f1 has the new code.
+        H.eq("", jj(dir, "log --no-graph -r @ -T description"))
+        H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+        H.contains(jj(dir, "file show -r 'description(exact:\"f1\\n\")' src/app.lua"), "return 3")
+        H.contains(H.read(dir, "src/app.lua"), "return 3")
+      end,
+    },
+    {
+      "jj: A undoes the edit and everything since, after asking",
+      function()
+        local dir = H.jj_repo()
+        local before = jj(dir, "log --no-graph -r @ -T commit_id")
+        local l = H.open_log(dir)
+        H.log_goto(l, "f2")
+        H.keys("e")
+        H.settle()
+        H.write(dir, "src/app.lua", "changed during the edit\n")
+        local asked = H.answer(true, function()
+          api.nvim_set_current_win(l.win)
+          H.keys("A")
+          H.settle()
+        end)
+        H.eq(1, #asked)
+        H.eq(before, jj(dir, "log --no-graph -r @ -T commit_id"))
+        H.contains(H.read(dir, "src/app.lua"), "return 2")
+        H.not_contains(H.log_lines(l), "editing")
+      end,
+    },
+    {
+      "jj: n starts a new change on top, u undoes it",
+      function()
+        local dir = H.jj_repo()
+        local l = H.open_log(dir)
+        H.log_goto(l, "f3")
+        H.keys("n")
+        H.settle()
+        H.eq("f3", jj(dir, "log --no-graph -r @- -T description"))
+        H.ok(l:commit_at().wc, "cursor follows the new @")
+        api.nvim_set_current_win(l.win)
+        H.keys("u")
+        H.settle()
+        H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      end,
+    },
+    {
+      "jj: enter on @ opens the working copy diff",
+      function()
+        local l = H.open_log(H.jj_repo())
+        H.keys("<CR>")
+        local v = H.view()
+        H.eq({ "A notes.txt", "M src/util.lua" }, H.paths(v))
+        H.contains(vim.wo[v.wins.right].winbar, "editable")
+      end,
+    },
+  })
+end
+
+return cases

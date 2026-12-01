@@ -203,8 +203,126 @@ function Git:commits(from, to, limit)
   return parse_log(res.stdout)
 end
 
-function Git:log(limit)
-  return self:commits(nil, "HEAD", limit)
+--- Where the current branch forked from trunk: (merge base id, trunk name).
+function Git:branch_base()
+  local head = self:head()
+  local trunk = head and self:trunk()
+  local tid = trunk and self:resolve(trunk)
+  if not tid then
+    return nil
+  end
+  local mb = self:merge_base(tid, head)
+  return mb, trunk
+end
+
+--- The log the pickers and steppers use. Scoped to the branch by default.
+---@param opts? { all?: boolean }
+---@return table[] commits newest first, table info { base?, trunk?, all?, fallback? }
+function Git:log(opts)
+  opts = opts or {}
+  if not opts.all and config.options.scope == "branch" then
+    local base, trunk = self:branch_base()
+    if base then
+      return self:commits(base, "HEAD", config.options.log_limit), { base = base, trunk = trunk }
+    end
+    return self:commits(nil, "HEAD", config.options.scope_fallback), { fallback = true }
+  end
+  return self:commits(nil, "HEAD", config.options.log_limit), { all = true }
+end
+
+-- Graph ----------------------------------------------------------------------
+
+local GRAPH_FMT = "%x1f" .. table.concat({ "%H", "%h", "%s", "%an", "%ar", "%D", "%P" }, "%x1f")
+local GLYPHS = { ["*"] = "●", ["o"] = "◆", ["|"] = "│", ["/"] = "╱", ["\\"] = "╲", ["_"] = "─" }
+
+--- git's ASCII graph in box-drawing characters.
+local function pretty(graph)
+  return (graph:gsub("[%*o|/\\_]", GLYPHS))
+end
+
+local function parse_refs(d)
+  local locals, remotes, tags = {}, {}, {}
+  for ref in (d or ""):gmatch("[^,]+") do
+    ref = vim.trim(ref):gsub("^HEAD %-> ", "")
+    if ref:match("^tag: ") then
+      tags[#tags + 1] = ref:sub(6)
+    elseif ref ~= "HEAD" and not ref:match("/HEAD$") then
+      if ref:match("^[^/]+/") and not ref:match("^refs/") then
+        remotes[#remotes + 1] = ref
+      else
+        locals[#locals + 1] = ref
+      end
+    end
+  end
+  return locals, remotes, tags
+end
+
+--- The commit graph, newest first, as rows of { graph, commit? }. Scoped to
+--- the branch since its merge base (which is drawn last, as the root).
+---@param opts? { all?: boolean, revs?: string }
+---@return table[] rows, table info
+function Git:graph(opts)
+  opts = opts or {}
+  local head = self:head()
+  if not head then
+    return {}, { empty = true }
+  end
+  local args = { "log", "--graph", "--format=" .. GRAPH_FMT }
+  local info
+  if opts.revs then
+    info = { revs = opts.revs }
+    vim.list_extend(args, { "-n", tostring(config.options.log_limit) })
+    vim.list_extend(args, vim.split(vim.trim(opts.revs), "%s+"))
+  elseif not opts.all and config.options.scope == "branch" then
+    local base, trunk = self:branch_base()
+    if base == head then
+      info = { base = base, trunk = trunk }
+      vim.list_extend(args, { "-n", "1", "HEAD" })
+    elseif base then
+      info = { base = base, trunk = trunk }
+      vim.list_extend(args, { "--boundary", "-n", tostring(config.options.log_limit), base .. "..HEAD" })
+    else
+      info = { fallback = true }
+      vim.list_extend(args, { "-n", tostring(config.options.scope_fallback), "HEAD" })
+    end
+  else
+    info = { all = true }
+    vim.list_extend(args, { "-n", tostring(config.options.log_limit), "HEAD" })
+  end
+  local res = self:run(args)
+  if res.code ~= 0 then
+    return {}, vim.tbl_extend("force", info, { error = util.first_line(res.stderr) })
+  end
+  local rows = {}
+  for _, line in ipairs(util.lines(res.stdout)) do
+    local graph, rest = line:match("^(.-)\31(.*)$")
+    if graph then
+      local f = vim.split(rest, SEP, { plain = true })
+      local locals, remotes, tags = parse_refs(f[6])
+      local c = {
+        id = f[1],
+        short = f[2],
+        subject = f[3],
+        author = f[4],
+        date = f[5],
+        parents = vim.split(f[7] or "", " ", { trimempty = true }),
+        bookmarks = #locals > 0 and table.concat(locals, " ") or nil,
+        remotes = #remotes > 0 and table.concat(remotes, " ") or nil,
+        tags = #tags > 0 and table.concat(tags, " ") or nil,
+      }
+      c.head = c.id == head
+      c.base = info.base ~= nil and c.id == info.base
+      c.merge = #c.parents > 1
+      local g = pretty(graph:gsub("%s+$", ""))
+      if c.head then
+        g = g:gsub("●", "@", 1)
+      end
+      rows[#rows + 1] = { graph = g, commit = c }
+    else
+      rows[#rows + 1] = { graph = pretty(line:gsub("%s+$", "")) }
+    end
+  end
+  return rows, info
 end
 
 function Git:refs()
@@ -265,7 +383,16 @@ end
 
 --- Commits that touched `path`, newest first, following renames. Each entry
 --- carries the path at that commit and the path in its parent.
-function Git:history(path, limit)
+---@param opts? { all?: boolean }
+function Git:history(path, opts)
+  opts = opts or {}
+  local info, range = { all = true }, "HEAD"
+  if not opts.all and config.options.scope == "branch" then
+    local base, trunk = self:branch_base()
+    if base then
+      info, range = { base = base, trunk = trunk }, base .. "..HEAD"
+    end
+  end
   local res = self:run({
     "log",
     "--follow",
@@ -273,7 +400,8 @@ function Git:history(path, limit)
     "--name-status",
     "--format=" .. REC .. table.concat({ "%H", "%h", "%s", "%an", "%ar" }, "%x1f"),
     "-n",
-    tostring(limit or config.options.history_limit),
+    tostring(config.options.history_limit),
+    range,
     "--",
     path,
   })
@@ -309,7 +437,13 @@ function Git:history(path, limit)
       status = "M",
     })
   end
-  return out
+  return out, info
+end
+
+--- Full commit message.
+function Git:message(id)
+  local res = self:run({ "log", "-1", "--format=%B", id })
+  return res.code == 0 and vim.trim(res.stdout) or ""
 end
 
 function Git:show_cmd(id)

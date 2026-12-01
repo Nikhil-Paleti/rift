@@ -121,48 +121,63 @@ local function commit_items(a, commits)
   return items
 end
 
-local function pick_commit(ctx)
+--- Branch commits (or all history once widened), with a last row to widen.
+local function scoped_commits(ctx, all, title, on_choice)
   util.spawn(function()
     local a = ctx.adapter
-    local commits = a:log()
-    if #commits == 0 then
+    local commits, info = a:log({ all = all })
+    info = info or {}
+    if #commits == 0 and info.all then
       return util.notify("no commits yet")
     end
-    M.select(commit_items(a, commits), { title = "Rift: one commit" }, function(item)
-      if ctx.view and ctx.view:valid() then
-        ctx.view:load_commit_in(commits, item.index)
-      else
-        require("rift").open_commit(commits, item.index, { adapter = a })
+    local items = commit_items(a, commits)
+    local scope = info.base and (" · since " .. info.trunk) or info.all and " · all history" or ""
+    if not info.all then
+      items[#items + 1] = {
+        chunks = { { "⋯ ", "RiftKey" }, { #commits == 0 and "No commits on this branch yet · show all history" or "Older commits · show all history", "RiftDim" } },
+        text = "older commits all history",
+        preview_lines = { "# All history", "", ("Lists up to %d commits from the whole history."):format(config.options.log_limit) },
+        widen = true,
+      }
+    end
+    M.select(items, { title = title .. scope }, function(item)
+      if item.widen then
+        return scoped_commits(ctx, true, title, on_choice)
       end
+      on_choice(commits, item)
     end)
   end)
 end
 
-local function pick_range(ctx)
-  util.spawn(function()
-    local a = ctx.adapter
-    local commits = a:log()
-    if #commits == 0 then
-      return util.notify("no commits yet")
+local function pick_commit(ctx)
+  scoped_commits(ctx, false, "Rift: one commit", function(commits, item)
+    if ctx.view and ctx.view:valid() then
+      ctx.view:load_commit_in(commits, item.index)
+    else
+      require("rift").open_commit(commits, item.index, { adapter = ctx.adapter })
     end
-    M.select(commit_items(a, commits), { title = "Rift: range · oldest commit" }, function(first)
-      local newer = {}
-      for i = 1, first.index do
-        newer[#newer + 1] = commits[i]
-      end
-      M.select(commit_items(a, newer), { title = "Rift: range · newest commit" }, function(last)
-        util.spawn(function()
-          local oldest, newest = first.commit, last.commit
-          local parent = a:parent(oldest.id)
-          load(ctx, {
-            kind = "range",
-            left = parent,
-            right = newest.id,
-            merge_base = false,
-            left_name = oldest.short .. "^",
-            right_name = newest.short,
-          })
-        end)
+  end)
+end
+
+local function pick_range(ctx)
+  local a = ctx.adapter
+  scoped_commits(ctx, false, "Rift: range · oldest commit", function(commits, first)
+    local newer = {}
+    for i = 1, first.index do
+      newer[#newer + 1] = commits[i]
+    end
+    M.select(commit_items(a, newer), { title = "Rift: range · newest commit" }, function(last)
+      util.spawn(function()
+        local oldest, newest = first.commit, last.commit
+        local parent = a:parent(oldest.id)
+        load(ctx, {
+          kind = "range",
+          left = parent,
+          right = newest.id,
+          merge_base = false,
+          left_name = oldest.short .. "^",
+          right_name = newest.short,
+        })
       end)
     end)
   end)
@@ -311,7 +326,8 @@ function M.open(view, opts)
     items[#items + 1] = preset("◉", "One commit…", { { "pick from the log", "RiftDim" } }, {
       "# One commit",
       "",
-      "Pick a commit from the log and see just its changes.",
+      "Pick a commit on this branch and see just its changes.",
+      "The last row widens the list to all history.",
       "",
       "`]r` / `[r` then step to newer and older commits.",
     }, function()

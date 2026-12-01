@@ -7,6 +7,9 @@ H.tmp_root = tmp_root
 
 local n = 0
 
+--- Every vim.notify message of the current test (filled in by run.lua).
+H.notes = {}
+
 local ENV = {
   GIT_AUTHOR_NAME = "Rift Test",
   GIT_AUTHOR_EMAIL = "rift@example.com",
@@ -177,6 +180,12 @@ function H.reset()
       v:close()
     end)
   end
+  for _, l in ipairs(require("rift.log").all()) do
+    pcall(function()
+      l:close()
+    end)
+  end
+  require("rift.ops").edits = {}
   H.settle()
   vim.cmd("silent! tabonly!")
   vim.cmd("silent! only!")
@@ -192,6 +201,55 @@ function H.open(dir, args)
   local v = H.view()
   assert(v, "rift view did not open")
   return v
+end
+
+--- Open the commit graph in `dir` and wait for it.
+function H.open_log(dir, args)
+  vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  vim.cmd("RiftLog " .. (args or ""))
+  H.settle()
+  local l = require("rift.log").get()
+  assert(l, "rift log did not open")
+  return l
+end
+
+function H.log_lines(l)
+  return vim.api.nvim_buf_get_lines((l or require("rift.log").get()).buf, 0, -1, false)
+end
+
+function H.preview_lines(l)
+  return vim.api.nvim_buf_get_lines((l or require("rift.log").get()).pbuf, 0, -1, false)
+end
+
+--- Put the log cursor on the commit row whose subject is `subject`.
+function H.log_goto(l, subject)
+  vim.api.nvim_set_current_win(l.win)
+  for lnum, item in pairs(l.line_map) do
+    if item and item.kind == "commit" and l.rows[item.idx].commit.subject == subject then
+      vim.api.nvim_win_set_cursor(l.win, { lnum, 0 })
+      l:preview_at_cursor()
+      H.settle()
+      return lnum
+    end
+  end
+  error("no log row for " .. subject .. "\n" .. table.concat(H.log_lines(l), "\n"))
+end
+
+--- Answer yes (or no) to rift's confirm prompts in `fn`.
+function H.answer(yes, fn)
+  local ops = require("rift.ops")
+  local real = ops.confirm
+  local asked = {}
+  ops.confirm = function(msg)
+    asked[#asked + 1] = msg
+    return yes
+  end
+  local ok, err = pcall(fn)
+  ops.confirm = real
+  if not ok then
+    error(err, 2)
+  end
+  return asked
 end
 
 -- Assertions ----------------------------------------------------------------------
