@@ -55,7 +55,9 @@ function M.parse(args)
     args = table.concat(args, " ")
   end
   args = vim.trim(args or "")
-  if args == "" then
+  if args == "" or args == "@" then
+    -- "@" is HEAD in git and the working copy in jj: either way, the plain
+    -- working-copy diff (the empty string opens the status view in :Rift).
     return { kind = "working" }
   end
   local l, r = split_top(args, "...")

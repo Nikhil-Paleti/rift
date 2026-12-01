@@ -8,18 +8,27 @@ the old side and your side, using Neovim's diff mode.
 
 COMMANDS                                                    *rift-commands*
 
-:Rift [rev]          Working copy changes, or {rev} → working copy.
+:Rift                The status view: your changes in sections, staging (git)
+                     or squash / split / move (jj), and the commit editor.
+                     See |rift-status|.
+:Rift {rev}          {rev} → working copy (`:Rift @` or `:Rift HEAD` for a
+                     plain working-copy diff).
 :Rift A..B           A → B, directly.
 :Rift A...B          From the merge base of A and B → B. An omitted side is
                      the working copy.
 :RiftPick            Pick what to compare.
-:RiftHistory [path]  History of a file (default: the current buffer).
+:RiftHistory [path]  History of a file on this branch (default: the current
+                     buffer). `W` widens to all history.
+:RiftLog [revs]      The commit graph of this branch from its merge base with
+                     trunk, or of a revset / range. `e` edits a commit.
 :RiftClose           Close the rift tab.
 
 LUA                                                              *rift-lua*
 
 require("rift").setup({opts})       See the README for every option.
 require("rift").open("main...")     Same as :Rift main...
+require("rift").status()            Same as :Rift
+require("rift").log({revs})         Same as :RiftLog
 require("rift").pick()              Same as :RiftPick
 require("rift").history(path)       Same as :RiftHistory
 require("rift").close()
@@ -33,6 +42,33 @@ prev_commit back pick toggle_merge_base toggle_tree history open_commit
 refresh goto_file copy_path focus_panel toggle_panel close help
 
 Map them in `keymaps.panel` and `keymaps.diff`, or set a key to false.
+
+STATUS                                                        *rift-status*
+
+The panel lists Conflicts, Staged, Unstaged and Untracked (git), or the
+working copy @ and its parent @- (jj). Keys (`?` lists them):
+
+  s   git: stage the file or section     jj: squash into @-
+  u   git: unstage                       jj: undo the last operation
+  S   git: stage everything              jj: split into a new change
+  U   git: unstage everything
+  m                                      jj: move into another change
+  x   discard / restore (asks first)
+  c   commit (git: everything tracked when nothing is staged)
+  a   git: amend HEAD
+  d   git: reword HEAD                   jj: describe @
+  n                                      jj: new change on top of @
+  C A finish / abort an edit started from the graph
+  1 2 status / commit graph
+
+In the diff windows, a visual selection with `s`, `u`, `x` (jj: `S`, `m`)
+moves only the hunks it touches; inside a pure addition or deletion only the
+selected lines move. `<leader>s` `<leader>u` `<leader>x` act on the hunk under
+the cursor. Remap them in `keymaps.status` and `keymaps.status_diff`, whose
+keys are "<mode> <lhs>", like "x s".
+
+The commit editor opens in a split: `:w` or `<C-s>` commits, `q` cancels and
+keeps a draft, `<C-a>` switches a commit to an amend.
 
 HIGHLIGHTS                                                *rift-highlights*
 

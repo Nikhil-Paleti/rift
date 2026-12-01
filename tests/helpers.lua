@@ -196,10 +196,24 @@ end
 
 function H.open(dir, args)
   vim.cmd("cd " .. vim.fn.fnameescape(dir))
-  vim.cmd("Rift " .. (args or ""))
+  if args then
+    vim.cmd("Rift " .. args)
+  else
+    require("rift").open({ kind = "working" })
+  end
   H.settle()
   local v = H.view()
   assert(v, "rift view did not open")
+  return v
+end
+
+--- Open the status view (:Rift) in `dir` and wait for it.
+function H.status(dir)
+  vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  vim.cmd("Rift")
+  H.settle()
+  local v = H.view()
+  assert(v and v.mode == "status", "rift status did not open")
   return v
 end
 

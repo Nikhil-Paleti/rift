@@ -1,0 +1,1160 @@
+-- The status view (:Rift with no arguments): what you've changed, in
+-- sections, with staging (git) or squash / split / move (jj) of whole files,
+-- hunks or selected lines, and the commit editor.
+--
+-- It is a rift view in "status" mode: the panel lists the sections and the
+-- diff windows show the file under the cursor. For git, an unstaged file is
+-- index → working tree and a staged file is HEAD → index; for jj, a file in @
+-- is @- → @.
+local api = vim.api
+local config = require("rift.config")
+local util = require("rift.util")
+local panel = require("rift.panel")
+local hunks = require("rift.hunks")
+local ops = require("rift.ops")
+
+local M = {}
+
+-- Loading --------------------------------------------------------------------
+
+local XY = { M = "M", A = "A", D = "D", R = "R", C = "C", T = "M", U = "U" }
+
+local function numstat(a, args)
+  local res = a:run(vim.list_extend({ "diff", "-z", "--numstat", "-M", "--no-ext-diff" }, args))
+  return res.code == 0 and require("rift.vcs.git")._parse_numstat(res.stdout) or {}
+end
+
+--- git status --porcelain=v2, split into sections.
+local function load_git(a)
+  local res = util.all({
+    function()
+      return a:run({ "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all" })
+    end,
+    function()
+      return numstat(a, { "--cached" })
+    end,
+    function()
+      return numstat(a, {})
+    end,
+    function()
+      return a:run({ "log", "-1", "--format=%h%x1f%s" })
+    end,
+    function()
+      return a:run({ "stash", "list", "--format=%gd%x1f%s" })
+    end,
+    function()
+      return ops.state(a) or false
+    end,
+  })
+  local st = res[1]
+  if st.code ~= 0 then
+    return nil, util.first_line(st.stderr)
+  end
+  local staged_n, unstaged_n = res[2] or {}, res[3] or {}
+  local info = { branch = {}, sections = {} }
+  local conflicts, staged, unstaged, untracked = {}, {}, {}, {}
+  local parts = vim.split(st.stdout, "\0", { plain = true })
+  local i = 1
+  while i <= #parts do
+    local rec = parts[i]
+    local kind = rec:sub(1, 1)
+    if kind == "#" then
+      local k, v = rec:match("^# branch%.(%S+) (.*)$")
+      if k == "head" then
+        info.branch.name = v
+      elseif k == "upstream" then
+        info.branch.upstream = v
+      elseif k == "ab" then
+        local ahead, behind = v:match("^%+(%d+) %-(%d+)$")
+        info.branch.ahead, info.branch.behind = tonumber(ahead), tonumber(behind)
+      elseif k == "oid" then
+        info.branch.oid = v ~= "(initial)" and v or nil
+      end
+    elseif kind == "1" or kind == "2" then
+      local fields = vim.split(rec, " ", { plain = true })
+      local x, y = fields[2]:sub(1, 1), fields[2]:sub(2, 2)
+      local nfixed = kind == "1" and 8 or 9
+      local path = table.concat(vim.list_slice(fields, nfixed + 1), " ")
+      local old
+      if kind == "2" then
+        i = i + 1
+        old = parts[i]
+      end
+      if x ~= "." then
+        local s = staged_n[path] or {}
+        staged[#staged + 1] = {
+          section = "staged",
+          status = XY[x] or "M",
+          path = path,
+          old_path = kind == "2" and old or nil,
+          added = s.added,
+          removed = s.removed,
+          binary = s.binary,
+        }
+      end
+      if y ~= "." then
+        local s = unstaged_n[path] or {}
+        unstaged[#unstaged + 1] = {
+          section = "unstaged",
+          status = XY[y] or "M",
+          path = path,
+          added = s.added,
+          removed = s.removed,
+          binary = s.binary,
+        }
+      end
+    elseif kind == "u" then
+      local fields = vim.split(rec, " ", { plain = true })
+      conflicts[#conflicts + 1] = { section = "conflicts", status = "U", path = table.concat(vim.list_slice(fields, 11), " ") }
+    elseif kind == "?" then
+      untracked[#untracked + 1] = { section = "untracked", status = "?", path = rec:sub(3) }
+    end
+    i = i + 1
+  end
+  local head = res[4] and res[4].code == 0 and vim.split(vim.trim(res[4].stdout), "\31", { plain = true }) or {}
+  info.head = { short = head[1], subject = head[2], id = info.branch.oid }
+  info.stashes = {}
+  if res[5] and res[5].code == 0 then
+    for _, l in ipairs(util.lines(res[5].stdout)) do
+      local ref, subject = unpack(vim.split(l, "\31", { plain = true }))
+      info.stashes[#info.stashes + 1] = { ref = ref, subject = subject }
+    end
+  end
+  info.state = res[6] or nil
+  info.sections = {
+    { name = "conflicts", title = "Conflicts", files = conflicts, hide_empty = true },
+    { name = "staged", title = "Staged", files = staged },
+    { name = "unstaged", title = "Unstaged", files = unstaged },
+    { name = "untracked", title = "Untracked", files = untracked, hide_empty = true },
+  }
+  return info
+end
+
+local JJ_T = table.concat({
+  "commit_id",
+  "change_id.shortest(8)",
+  'if(description, description.first_line(), "")',
+  'local_bookmarks.map(|b| b.name()).join(" ")',
+  'parents.map(|c| c.commit_id()).join(" ")',
+  'if(empty, "1", "")',
+  'if(immutable, "1", "")',
+}, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
+
+local function jj_commit(a, rev)
+  local res = a:run({ "log", "--no-graph", "-r", rev, "-T", JJ_T })
+  local f = vim.split(util.lines(res.stdout)[1] or "", "\31", { plain = true })
+  if not f[1] or f[1] == "" then
+    return nil
+  end
+  return {
+    id = f[1],
+    short = f[2],
+    subject = f[3] ~= "" and f[3] or nil,
+    bookmarks = f[4] ~= "" and f[4] or nil,
+    parents = vim.split(f[5] or "", " ", { trimempty = true }),
+    empty = f[6] == "1",
+    immutable = f[7] == "1",
+  }
+end
+
+local function with_stats(a, files, left, right)
+  local stats = a:stats(left, right)
+  for _, f in ipairs(files) do
+    local s = stats[f.path]
+    if s then
+      f.added, f.removed, f.binary = s.added, s.removed, s.binary
+    end
+  end
+  return files
+end
+
+local function load_jj(a)
+  local wc = jj_commit(a, a.wc)
+  if not wc then
+    return nil, "couldn't read @"
+  end
+  local parent = wc.parents[1] and jj_commit(a, wc.parents[1])
+  local res = util.all({
+    function()
+      return with_stats(a, a:changed_files(parent and parent.id or a:working_base(), a.wc) or {}, parent and parent.id or a:working_base(), a.wc)
+    end,
+    function()
+      if not (parent and parent.parents[1]) then
+        return {}
+      end
+      return with_stats(a, a:changed_files(parent.parents[1], parent.id) or {}, parent.parents[1], parent.id)
+    end,
+    function()
+      local r = a:run({ "resolve", "--list", "-r", a.wc })
+      local out = {}
+      if r.code == 0 then
+        for _, l in ipairs(util.lines(r.stdout)) do
+          local p = l:match("^(%S+)%s")
+          if p then
+            out[#out + 1] = { section = "conflicts", status = "U", path = p }
+          end
+        end
+      end
+      return out
+    end,
+    function()
+      return ops.state(a) or false
+    end,
+  })
+  local function tag(list, section)
+    for _, f in ipairs(list) do
+      f.section = section
+    end
+    return list
+  end
+  local info = {
+    wc = wc,
+    parent = parent,
+    state = res[4] or nil,
+    sections = {
+      { name = "conflicts", title = "Conflicts", files = res[3] or {}, hide_empty = true },
+      { name = "wc", title = "Working copy @", files = tag(res[1] or {}, "wc") },
+      {
+        name = "parent",
+        title = "Parent @- " .. (parent and parent.short or ""),
+        files = tag(res[2] or {}, "parent"),
+        collapsed = true,
+        hide_empty = true,
+      },
+    },
+  }
+  return info
+end
+
+--- (Re)load the status. opts: { keep?: boolean } keeps the selected file.
+function M.load(view, opts)
+  opts = opts or {}
+  view.gen = view.gen + 1
+  local gen = view.gen
+  local keep = view.mode == "status" and view.files[view.current or 0]
+  if opts.path then
+    keep = { path = opts.path }
+  end
+  view.mode = "status"
+  view.history, view.steps, view.spec, view.resolved = nil, nil, nil, nil
+  view.error = nil
+  view.section_collapsed = view.section_collapsed or {}
+  if not opts.keep then
+    view.loading = true
+    view:render()
+  end
+  util.spawn(function()
+    local a = view.adapter
+    local ok, err = a:snapshot()
+    local info
+    if ok then
+      if a.kind == "jj" then
+        info, err = load_jj(a)
+      else
+        info, err = load_git(a)
+      end
+    end
+    if gen ~= view.gen or not view:valid() then
+      return
+    end
+    view.loading = false
+    if not info then
+      view.error, view.files, view.order = err, {}, {}
+      view:render()
+      return view:show_empty()
+    end
+    view.status_info = info
+    local files = {}
+    for _, sec in ipairs(info.sections) do
+      if view.section_collapsed[sec.name] == nil and sec.collapsed then
+        view.section_collapsed[sec.name] = true
+      end
+      for _, f in ipairs(sec.files) do
+        files[#files + 1] = f
+      end
+    end
+    view.files = files
+    M.compute_order(view)
+    local target
+    if keep then
+      for i, f in ipairs(files) do
+        if f.path == keep.path and f.section == keep.section then
+          target = i
+        end
+      end
+      if not target then
+        for i, f in ipairs(files) do
+          if f.path == keep.path then
+            target = target or i
+          end
+        end
+      end
+    end
+    target = target or view.order[1]
+    view.current = target
+    view:render()
+    if target then
+      M.open_file(view, target, { preserve = opts.keep and keep and keep.path == files[target].path and keep.section == files[target].section })
+    else
+      view:show_empty()
+    end
+  end)
+end
+
+function M.compute_order(view)
+  local order = {}
+  for _, sec in ipairs(view.status_info.sections) do
+    if not view.section_collapsed[sec.name] then
+      for i, f in ipairs(view.files) do
+        if f.section == sec.name then
+          order[#order + 1] = i
+        end
+      end
+    end
+  end
+  view.order = order
+end
+
+-- Panel -------------------------------------------------------------------------
+
+local function tabs(b, on)
+  local items = { { "1", "status" }, { "2", "log" } }
+  local line = { { " " } }
+  for _, it in ipairs(items) do
+    local active = it[2] == on
+    vim.list_extend(line, { { it[1], active and "RiftKey" or "RiftDim" }, { " " .. it[2] .. "  ", active and "RiftStrong" or "RiftDim" } })
+  end
+  b:add(line)
+end
+M.tabs = tabs
+
+local function file_row(view, idx)
+  local f = view.files[idx]
+  local current = view.current == idx
+  local chunks = { current and { "▎", "RiftAccent" } or { " " }, { " " } }
+  chunks[#chunks + 1] = { f.status, panel.STATUS_HL[f.status] or "RiftStatusM" }
+  chunks[#chunks + 1] = { " " }
+  local icon, icon_hl = require("rift.icons").file(f.path)
+  if icon ~= "" then
+    vim.list_extend(chunks, { { icon, icon_hl }, { " " } })
+  end
+  local dir = util.dirname(f.path)
+  if dir ~= "" then
+    chunks[#chunks + 1] = { dir .. "/", "RiftDim" }
+  end
+  chunks[#chunks + 1] = { util.basename(f.path), current and "RiftCurrent" or "RiftFile" }
+  if f.old_path then
+    chunks[#chunks + 1] = { " ← " .. f.old_path, "RiftDim" }
+  end
+  return chunks
+end
+
+function M.render_panel(b, view)
+  local a = view.adapter
+  local info = view.status_info
+  b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. a.name, "RiftDim" } })
+  tabs(b, "status")
+  b:blank()
+  if view.error then
+    b:add({ { " " }, { view.error, "DiagnosticError" } })
+    return
+  end
+  if not info then
+    b:add({ { " " }, { "Loading…", "RiftDim" } })
+    return
+  end
+  if a.kind == "git" then
+    local br = info.branch
+    local line = { { " " }, { "⎇ ", "RiftKey" }, { br.name or "HEAD", "RiftRev" } }
+    if br.upstream then
+      vim.list_extend(line, { { " → ", "RiftArrow" }, { br.upstream, "RiftRev" } })
+      if br.ahead then
+        vim.list_extend(line, { { " " }, { "↑" .. br.ahead, br.ahead > 0 and "RiftAdded" or "RiftDim" }, { " " }, { "↓" .. br.behind, br.behind > 0 and "RiftRemoved" or "RiftDim" } })
+      end
+    end
+    b:add(line)
+    if info.head.short then
+      b:add({ { " " }, { "HEAD ", "RiftDim" }, { info.head.short, "RiftHash" }, { " " .. (info.head.subject or ""), "RiftFile" } })
+    end
+  else
+    local wc, p = info.wc, info.parent
+    b:add({ { " " }, { "@  ", "RiftAccent" }, { wc.short, "RiftHash" }, { " " }, wc.subject and { wc.subject, "RiftFile" } or { "(no description)", "RiftDim" } })
+    if p then
+      local line = { { " " }, { "@- ", "RiftDim" }, { p.short, "RiftHash" }, { " " }, p.subject and { p.subject, "RiftFile" } or { "(no description)", "RiftDim" } }
+      if p.bookmarks then
+        vim.list_extend(line, { { "  " }, { p.bookmarks, "RiftTag" } })
+      end
+      b:add(line)
+    end
+  end
+  local st = info.state
+  if st then
+    local t = st.target or {}
+    if st.conflicts and st.conflicts > 0 then
+      b:add({ { " " }, { "✕ ", "RiftStatusX" }, { "rebase stopped on " .. (t.short or ""), "RiftStrong" } })
+    elseif st.editing then
+      b:add({ { " " }, { "✎ ", "RiftAccent" }, { "editing ", "RiftStrong" }, { t.short or "", "RiftHash" }, { " " .. (t.subject or ""), "RiftFile" } })
+    else
+      b:add({ { " " }, { "⟳ ", "RiftAccent" }, { "rebase in progress", "RiftStrong" } })
+    end
+    b:add({ { " " }, { "C", "RiftKey" }, { a.kind == "jj" and " done  " or " finish  ", "RiftDim" }, { "A", "RiftKey" }, { " abort", "RiftDim" } })
+  end
+  b:blank()
+  local total = 0
+  for _, sec in ipairs(info.sections) do
+    local n = #sec.files
+    total = total + n
+    if n > 0 or not sec.hide_empty then
+      local open = not view.section_collapsed[sec.name]
+      b:add({
+        { " " },
+        { open and "▾" or "▸", "RiftChevron" },
+        { " " },
+        { sec.title, sec.name == "conflicts" and "RiftStatusX" or "RiftHelpSection" },
+        { " " .. n, "RiftDim" },
+      }, { kind = "section", name = sec.name })
+      if open then
+        for idx, f in ipairs(view.files) do
+          if f.section == sec.name then
+            b:add(file_row(view, idx), { kind = "file", idx = idx }, { right = panel.counts(f) })
+          end
+        end
+      end
+    end
+  end
+  if a.kind == "git" and #info.stashes > 0 then
+    b:add({ { " " }, { "▸", "RiftChevron" }, { " " }, { "Stashes", "RiftHelpSection" }, { " " .. #info.stashes, "RiftDim" } }, { kind = "section", name = "stashes" })
+  end
+  if total == 0 then
+    b:blank()
+    b:add({ { " " }, { a.kind == "jj" and "@ has no changes" or "Nothing to commit, working tree clean", "RiftDim" } })
+  end
+end
+
+function M.winbar(view)
+  local function k(key, text)
+    return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
+  end
+  if view.adapter.kind == "jj" then
+    return " " .. table.concat({ k("?", "keys"), k("s", "squash"), k("S", "split"), k("c", "commit") }, "  ")
+  end
+  return " " .. table.concat({ k("?", "keys"), k("s", "stage"), k("u", "unstage"), k("c", "commit") }, "  ")
+end
+
+-- Diff windows -----------------------------------------------------------------------
+
+local function winbar(rev, path, badge)
+  local s = "%#RiftWinbarRev# " .. util.sl_escape(rev or "") .. " %#RiftWinbarSep#│ %#RiftWinbarPath#" .. util.sl_escape(path or "")
+  if badge then
+    s = s .. "%=%#RiftWinbarBadge#" .. util.sl_escape(badge) .. " "
+  end
+  return s
+end
+
+local function lines_of(content)
+  if not content or content == "" then
+    return {}
+  end
+  local lines = vim.split(content, "\n", { plain = true })
+  if lines[#lines] == "" then
+    lines[#lines] = nil
+  end
+  return lines
+end
+
+--- One read-only buffer per path holding the index version, updated in place.
+local function index_buf(view, path, content)
+  view.index_bufs = view.index_bufs or {}
+  local buf = view.index_bufs[path]
+  if not (buf and api.nvim_buf_is_valid(buf)) then
+    buf = api.nvim_create_buf(false, true)
+    vim.bo[buf].bufhidden = "hide"
+    vim.bo[buf].swapfile = false
+    pcall(api.nvim_buf_set_name, buf, "rift://index/" .. path)
+    local ft = vim.filetype.match({ filename = path, buf = buf })
+    if ft then
+      pcall(function()
+        vim.bo[buf].filetype = ft
+      end)
+    end
+    view.index_bufs[path] = buf
+    view.scratch_bufs[#view.scratch_bufs + 1] = buf
+  end
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines_of(content))
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
+  return buf
+end
+
+function M.open_file(view, idx, opts)
+  opts = opts or {}
+  local f = view.files[idx]
+  if not f then
+    return
+  end
+  view.current = idx
+  view:render()
+  local token = {}
+  view.open_token = token
+  util.spawn(function()
+    local a = view.adapter
+    local info = view.status_info
+    local lbuf, rbuf, lbar, rbar
+    if a.kind == "git" then
+      local head = info.head.id
+      if f.section == "unstaged" or f.section == "conflicts" then
+        local idx_content = a:show(":", f.path)
+        lbuf = f.section == "conflicts" and view:rev_buf(head, f.path) or index_buf(view, f.path, idx_content)
+        rbuf = f.status == "D" and view:rev_buf(nil, f.path) or view:real_buf(f.path)
+        lbar = winbar(f.section == "conflicts" and "HEAD" or "index", f.path)
+        rbar = winbar("working tree", f.path, f.status == "D" and "deleted" or f.section == "conflicts" and "conflict" or "editable · s stage")
+      elseif f.section == "staged" then
+        local lpath = f.old_path or f.path
+        lbuf = (f.status == "A" or not head) and view:rev_buf(nil, f.path) or view:rev_buf(head, lpath)
+        rbuf = f.status == "D" and view:rev_buf(nil, f.path) or index_buf(view, f.path, a:show(":", f.path))
+        lbar = winbar("HEAD", lpath, f.status == "A" and "new file" or nil)
+        rbar = winbar("index", f.path, f.status == "D" and "deleted" or "staged · u unstage")
+      else -- untracked
+        lbuf = view:rev_buf(nil, f.path)
+        rbuf = view:real_buf(f.path)
+        lbar = winbar("index", f.path, "new file")
+        rbar = winbar("working tree", f.path, "untracked · s stage")
+      end
+    else
+      local p = info.parent
+      if f.section == "parent" then
+        local gp = p and p.parents[1]
+        lbuf = (f.status == "A" or not gp) and view:rev_buf(nil, f.path) or view:rev_buf(gp, f.old_path or f.path)
+        rbuf = f.status == "D" and view:rev_buf(nil, f.path) or view:rev_buf(p.id, f.path)
+        lbar = winbar("@-- " .. (gp and a:short(gp) or ""), f.old_path or f.path)
+        rbar = winbar("@- " .. p.short, f.path, "read-only")
+      else
+        local pid = p and p.id
+        lbuf = (f.status == "A" or not pid) and view:rev_buf(nil, f.path) or view:rev_buf(pid, f.old_path or f.path)
+        rbuf = f.status == "D" and view:rev_buf(nil, f.path) or view:real_buf(f.path)
+        lbar = winbar("@- " .. (p and p.short or ""), f.old_path or f.path, f.status == "A" and "new file" or nil)
+        rbar = winbar("@ working copy", f.path, f.status == "D" and "deleted" or f.section == "conflicts" and "conflict" or "editable · s squash")
+      end
+    end
+    if view.open_token ~= token or not view:valid() then
+      return
+    end
+    M.map_diff(view, lbuf, false)
+    M.map_diff(view, rbuf, api.nvim_buf_get_name(rbuf):sub(1, 7) ~= "rift://")
+    view:set_diff(lbuf, rbuf, lbar, rbar, opts)
+  end)
+end
+
+-- Diff-window keys: a selection (visual) or the hunk under the cursor --------------------
+
+function M.map_diff(view, buf, real)
+  local maps = config.options.keymaps.status_diff or {}
+  for mode_lhs, action in pairs(maps) do
+    if action then
+      local mode, lhs = mode_lhs:match("^(%a)%s+(.+)$")
+      if mode then
+        view:map_buf(buf, mode, lhs, function()
+          if require("rift.view").get() == view and view.mode == "status" then
+            local l1, l2
+            if mode == "x" then
+              l1, l2 = vim.fn.line("v"), vim.fn.line(".")
+              api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
+            else
+              l1 = vim.fn.line(".")
+              l2 = l1
+            end
+            M.actions[action][2](view, { l1 = math.min(l1, l2), l2 = math.max(l1, l2), win = api.nvim_get_current_win() })
+          else
+            api.nvim_feedkeys(vim.keycode(lhs), "n", false)
+          end
+        end, real)
+      end
+    end
+  end
+end
+
+--- The selection's side and the two line lists of the current diff.
+local function diff_sides(view, sel)
+  local lbuf = api.nvim_win_get_buf(view.wins.left)
+  local rbuf = api.nvim_win_get_buf(view.wins.right)
+  return api.nvim_buf_get_lines(lbuf, 0, -1, false), api.nvim_buf_get_lines(rbuf, 0, -1, false), sel.win == view.wins.left and "left" or "right", rbuf
+end
+
+local function content(lines)
+  return hunks._text(lines)
+end
+
+-- git operations ------------------------------------------------------------------------
+
+local function git_fail(what, res)
+  util.warn(what .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^fatal: ", ""))
+end
+
+local function git_write_index(a, path, lines)
+  local ls = a:run({ "ls-files", "-s", "--", path })
+  local mode = ls.stdout:match("^(%d+)") or "100644"
+  local hash = a:run({ "hash-object", "-w", "--stdin", "--path=" .. path }, { stdin = content(lines) })
+  if hash.code ~= 0 then
+    return false, hash
+  end
+  local res = a:run({ "update-index", "--add", "--cacheinfo", mode .. "," .. vim.trim(hash.stdout) .. "," .. path })
+  return res.code == 0, res
+end
+
+local function selected_file(view)
+  local item = view:item_at_cursor()
+  if api.nvim_get_current_win() == view.wins.panel and item then
+    if item.kind == "file" then
+      return view.files[item.idx], nil
+    elseif item.kind == "section" then
+      return nil, item.name
+    end
+  end
+  return view.files[view.current or 0], nil
+end
+
+local function files_in(view, section)
+  return vim.tbl_filter(function(f)
+    return f.section == section
+  end, view.files)
+end
+
+local function paths(list)
+  return vim.tbl_map(function(f)
+    return f.path
+  end, list)
+end
+
+local function after(view)
+  pcall(vim.cmd, "checktime")
+  M.load(view, { keep = true })
+  for _, l in ipairs(require("rift.log").all()) do
+    l:refresh()
+  end
+end
+
+--- s: stage the file / section under the cursor, or the selection in the diff.
+local function git_stage(view, sel)
+  local a = view.adapter
+  util.spawn(function()
+    if sel then
+      local f = view.files[view.current or 0]
+      if not (f and (f.section == "unstaged" or f.section == "untracked")) then
+        return util.notify("select lines in an unstaged file to stage them")
+      end
+      if f.section == "untracked" then
+        local res = a:run({ "add", "--", f.path })
+        if res.code ~= 0 then
+          return git_fail("couldn't stage " .. f.path, res)
+        end
+        return after(view)
+      end
+      local left, right, side = diff_sides(view, sel)
+      local new, n = hunks.move(left, right, side == "left" and "from" or "to", sel.l1, sel.l2)
+      if not new then
+        return util.notify("no change there to stage")
+      end
+      local ok, res = git_write_index(a, f.path, new)
+      if not ok then
+        return git_fail("couldn't stage", res)
+      end
+      util.notify(("staged %d %s of %s"):format(n, n == 1 and "hunk" or "hunks", util.basename(f.path)))
+      return after(view)
+    end
+    local f, section = selected_file(view)
+    local list
+    if section then
+      list = section == "staged" and {} or files_in(view, section)
+    elseif f then
+      list = f.section ~= "staged" and { f } or {}
+    end
+    if not list or #list == 0 then
+      return util.notify("nothing to stage there")
+    end
+    local res = a:run(vim.list_extend({ "add", "--all", "--" }, paths(list)))
+    if res.code ~= 0 then
+      return git_fail("couldn't stage", res)
+    end
+    after(view)
+  end)
+end
+
+local function git_unstage(view, sel)
+  local a = view.adapter
+  util.spawn(function()
+    local head = view.status_info.head.id
+    if sel then
+      local f = view.files[view.current or 0]
+      if not (f and f.section == "staged") then
+        return util.notify("select lines in a staged file to unstage them")
+      end
+      local left, right, side = diff_sides(view, sel)
+      -- Staged diff: left HEAD, right index. Move the index back toward HEAD.
+      local new, n = hunks.move(right, left, side == "right" and "from" or "to", sel.l1, sel.l2)
+      if not new then
+        return util.notify("no change there to unstage")
+      end
+      local ok, res = git_write_index(a, f.path, new)
+      if not ok then
+        return git_fail("couldn't unstage", res)
+      end
+      util.notify(("unstaged %d %s of %s"):format(n, n == 1 and "hunk" or "hunks", util.basename(f.path)))
+      return after(view)
+    end
+    local f, section = selected_file(view)
+    local list
+    if section == "staged" then
+      list = files_in(view, "staged")
+    elseif f and f.section == "staged" then
+      list = { f }
+    end
+    if not list or #list == 0 then
+      return util.notify("nothing staged there")
+    end
+    local targets = {}
+    for _, x in ipairs(list) do
+      targets[#targets + 1] = x.path
+      if x.old_path then
+        targets[#targets + 1] = x.old_path
+      end
+    end
+    local args = head and vim.list_extend({ "restore", "--staged", "--" }, targets) or vim.list_extend({ "rm", "--cached", "-q", "-r", "--" }, targets)
+    local res = a:run(args)
+    if res.code ~= 0 then
+      return git_fail("couldn't unstage", res)
+    end
+    after(view)
+  end)
+end
+
+local function write_real(view, buf, lines)
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  api.nvim_buf_call(buf, function()
+    vim.cmd("silent noautocmd write")
+  end)
+end
+
+local function delete_untracked(view, f)
+  local abs = util.join(view.adapter.root, f.path)
+  local buf = vim.fn.bufnr(abs)
+  if buf > 0 then
+    pcall(api.nvim_buf_delete, buf, { force = true })
+  end
+  vim.fn.delete(abs)
+end
+
+local function git_discard(view, sel)
+  local a = view.adapter
+  util.spawn(function()
+    if sel then
+      local f = view.files[view.current or 0]
+      if not (f and f.section == "unstaged" and f.status ~= "D") then
+        return util.notify("select lines in an unstaged file to discard them")
+      end
+      local left, right, side, rbuf = diff_sides(view, sel)
+      local new, n = hunks.move(right, left, side == "right" and "from" or "to", sel.l1, sel.l2)
+      if not new then
+        return util.notify("no change there to discard")
+      end
+      if not ops.confirm(("Discard %d %s in %s? This can't be undone."):format(n, n == 1 and "hunk" or "hunks", f.path)) then
+        return
+      end
+      write_real(view, rbuf, new)
+      return after(view)
+    end
+    local f, section = selected_file(view)
+    local list
+    if section then
+      list = files_in(view, section)
+    elseif f then
+      list = { f }
+    end
+    if not list or #list == 0 then
+      return util.notify("nothing to discard there")
+    end
+    local what = #list == 1 and list[1].path or (#list .. " files")
+    local staged = list[1].section == "staged"
+    local msg = staged and ("Discard all changes to %s, staged and unstaged? This can't be undone.")
+      or list[1].section == "untracked" and "Delete %s? This can't be undone."
+      or "Discard your changes to %s? This can't be undone."
+    if not ops.confirm(msg:format(what)) then
+      return
+    end
+    for _, x in ipairs(list) do
+      local res
+      if x.section == "untracked" then
+        delete_untracked(view, x)
+      elseif x.section == "staged" then
+        if x.status == "A" then
+          res = a:run({ "rm", "--cached", "-q", "--", x.path })
+          delete_untracked(view, x)
+        else
+          res = a:run({ "restore", "--staged", "--worktree", "--source=HEAD", "--", x.path })
+        end
+      else
+        res = a:run({ "restore", "--", x.path })
+      end
+      if res and res.code ~= 0 then
+        git_fail("couldn't discard " .. x.path, res)
+      end
+    end
+    after(view)
+  end)
+end
+
+local function git_stage_all(view)
+  util.spawn(function()
+    local res = view.adapter:run({ "add", "--all" })
+    if res.code ~= 0 then
+      return git_fail("couldn't stage", res)
+    end
+    after(view)
+  end)
+end
+
+local function git_unstage_all(view)
+  util.spawn(function()
+    local res = view.status_info.head.id and view.adapter:run({ "reset", "-q" }) or view.adapter:run({ "rm", "-r", "-q", "--cached", "." })
+    if res.code ~= 0 then
+      return git_fail("couldn't unstage", res)
+    end
+    after(view)
+  end)
+end
+
+-- jj operations -----------------------------------------------------------------------
+
+local function jj_fileset(path)
+  return 'root-file:"' .. path:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
+end
+
+local function jj_fail(what, res)
+  util.warn(what .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^Error: ", ""))
+end
+
+--- Save the real buffer if it has unsaved edits (jj reads the file on disk).
+local function save_buf(view)
+  local rbuf = api.nvim_win_get_buf(view.wins.right)
+  if vim.bo[rbuf].modified and vim.bo[rbuf].buftype == "" then
+    api.nvim_buf_call(rbuf, function()
+      vim.cmd("silent write")
+    end)
+  end
+end
+
+--- Move the selected hunks of @'s file into `into` (a revset): write the
+--- parent plus the hunks to disk, squash that file, then put your full
+--- version back. jj rebases everything in between.
+local function jj_move_hunks(view, f, sel, into, label)
+  local a = view.adapter
+  save_buf(view)
+  local left, right, side = diff_sides(view, sel)
+  local partial, n = hunks.move(left, right, side == "left" and "from" or "to", sel.l1, sel.l2)
+  if not partial then
+    util.notify("no change there")
+    return false
+  end
+  local abs = util.join(a.root, f.path)
+  local full = right
+  vim.fn.writefile(partial, abs)
+  local res = a:run({ "squash", "--into", into, "--use-destination-message", "--", jj_fileset(f.path) }, true)
+  vim.fn.writefile(full, abs)
+  a:snapshot()
+  if res.code ~= 0 then
+    jj_fail("couldn't " .. label, res)
+    return false
+  end
+  return n
+end
+
+local function jj_whole(view, into, label)
+  local a = view.adapter
+  local f, section = selected_file(view)
+  local list
+  if section == "wc" then
+    list = files_in(view, "wc")
+  elseif f and f.section == "wc" then
+    list = { f }
+  end
+  if not list or #list == 0 then
+    util.notify("nothing in @ there to " .. label)
+    return false
+  end
+  save_buf(view)
+  local args = { "squash", "--into", into, "--use-destination-message", "--" }
+  for _, x in ipairs(list) do
+    args[#args + 1] = jj_fileset(x.path)
+    if x.old_path then
+      args[#args + 1] = jj_fileset(x.old_path)
+    end
+  end
+  local res = a:run(args, true)
+  if res.code ~= 0 then
+    jj_fail("couldn't " .. label, res)
+    return false
+  end
+  return #list
+end
+
+local function jj_squash(view, sel)
+  util.spawn(function()
+    local p = view.status_info.parent
+    if p and p.immutable then
+      return util.warn("@- is immutable (it's on trunk): S splits into a new change instead")
+    end
+    local n
+    if sel then
+      local f = view.files[view.current or 0]
+      if not (f and f.section == "wc" and f.status ~= "D") then
+        return util.notify("select lines in a file of @ to squash them")
+      end
+      n = jj_move_hunks(view, f, sel, "@-", "squash")
+      if n then
+        util.notify(("squashed %d %s into @- %s"):format(n, n == 1 and "hunk" or "hunks", p and p.short or ""))
+      end
+    else
+      n = jj_whole(view, "@-", "squash")
+      if n then
+        util.notify(("squashed %d %s into @- %s"):format(n, n == 1 and "file" or "files", p and p.short or ""))
+      end
+    end
+    after(view)
+  end)
+end
+
+--- S: split the selection (or file) out into a new change before @.
+local function jj_split(view, sel)
+  local a = view.adapter
+  local f = view.files[view.current or 0]
+  if sel and not (f and f.section == "wc" and f.status ~= "D") then
+    return util.notify("select lines in a file of @ to split them out")
+  end
+  vim.ui.input({ prompt = "Describe the new change: " }, function(msg)
+    if msg == nil then
+      return
+    end
+    util.spawn(function()
+      save_buf(view)
+      local res = a:run({ "new", "--insert-before", "@", "--no-edit", "-m", msg }, true)
+      if res.code ~= 0 then
+        return jj_fail("couldn't create the new change", res)
+      end
+      local n
+      if sel then
+        n = jj_move_hunks(view, f, sel, "@-", "split")
+      else
+        n = jj_whole(view, "@-", "split")
+      end
+      if not n then
+        a:run({ "undo" }, true)
+      else
+        util.notify(("split %d %s into a new change"):format(n, sel and (n == 1 and "hunk" or "hunks") or (n == 1 and "file" or "files")))
+      end
+      after(view)
+    end)
+  end)
+end
+
+--- m: move the selection (or file) into another change on the branch.
+local function jj_move(view, sel)
+  local a = view.adapter
+  local f = view.files[view.current or 0]
+  if sel and not (f and f.section == "wc" and f.status ~= "D") then
+    return util.notify("select lines in a file of @ to move them")
+  end
+  util.spawn(function()
+    local commits = vim.tbl_filter(function(c)
+      return c.id ~= a.wc
+    end, (a:log()))
+    if #commits == 0 then
+      return util.notify("no other changes on this branch")
+    end
+    local items = {}
+    for _, c in ipairs(commits) do
+      items[#items + 1] = {
+        chunks = { { c.short .. "  ", "RiftHash" }, { c.subject ~= "(no description)" and c.subject or "(no description)", "RiftFile" } },
+        commit = c,
+        preview_cmd = a:show_cmd(c.id),
+      }
+    end
+    require("rift.picker").select(items, { title = "Rift: move into" }, function(item)
+      util.spawn(function()
+        local n
+        if sel then
+          n = jj_move_hunks(view, f, sel, item.commit.id, "move")
+        else
+          n = jj_whole(view, item.commit.id, "move")
+        end
+        if n then
+          util.notify(("moved into %s %s"):format(item.commit.short, item.commit.subject or ""))
+        end
+        after(view)
+      end)
+    end)
+  end)
+end
+
+local function jj_discard(view, sel)
+  local a = view.adapter
+  util.spawn(function()
+    if sel then
+      local f = view.files[view.current or 0]
+      if not (f and f.section == "wc" and f.status ~= "D") then
+        return util.notify("select lines in a file of @ to discard them")
+      end
+      local left, right, side, rbuf = diff_sides(view, sel)
+      local new, n = hunks.move(right, left, side == "right" and "from" or "to", sel.l1, sel.l2)
+      if not new then
+        return util.notify("no change there to discard")
+      end
+      if not ops.confirm(("Discard %d %s in %s? u undoes it."):format(n, n == 1 and "hunk" or "hunks", f.path)) then
+        return
+      end
+      write_real(view, rbuf, new)
+      return after(view)
+    end
+    local f, section = selected_file(view)
+    local list
+    if section == "wc" then
+      list = files_in(view, "wc")
+    elseif f and f.section == "wc" then
+      list = { f }
+    end
+    if not list or #list == 0 then
+      return util.notify("nothing in @ there to discard")
+    end
+    if not ops.confirm(("Discard the changes to %s in @? u undoes it."):format(#list == 1 and list[1].path or (#list .. " files"))) then
+      return
+    end
+    local args = { "restore", "--" }
+    for _, x in ipairs(list) do
+      args[#args + 1] = jj_fileset(x.path)
+    end
+    local res = a:run(args, true)
+    if res.code ~= 0 then
+      jj_fail("couldn't discard", res)
+    end
+    after(view)
+  end)
+end
+
+-- Actions ------------------------------------------------------------------------------
+
+local function by_vcs(git_fn, jj_fn, jj_msg)
+  return function(view, sel)
+    if view.adapter.kind == "jj" then
+      if jj_fn then
+        return jj_fn(view, sel)
+      end
+      return util.notify(jj_msg)
+    end
+    if git_fn then
+      return git_fn(view, sel)
+    end
+    return util.notify(jj_msg)
+  end
+end
+
+local JJ_NO_INDEX = "jj has no staging area: s squashes into @-, S splits into a new change"
+
+M.actions = {
+  stage = { "stage (git) · squash into @- (jj)", by_vcs(git_stage, jj_squash) },
+  unstage = { "unstage (git) · undo the last operation (jj)", by_vcs(git_unstage, function(view) ops.undo(view.adapter) end) },
+  discard = { "discard changes", by_vcs(git_discard, jj_discard) },
+  stage_all = { "stage everything (git) · split into a new change (jj)", by_vcs(git_stage_all, jj_split) },
+  unstage_all = { "unstage everything (git)", by_vcs(git_unstage_all, nil, JJ_NO_INDEX) },
+  split = { "split into a new change (jj)", by_vcs(nil, jj_split, "git stages instead: s stages the selection, c commits it") },
+  move = { "move into another change (jj)", by_vcs(nil, jj_move, "m moves changes between jj changes") },
+  commit = { "commit", function(view) require("rift.editor").open(view, "commit") end },
+  amend = { "amend the last commit (git)", by_vcs(function(view) require("rift.editor").open(view, "amend") end, nil, "jj: d describes @, s squashes into @-") },
+  describe = {
+    "describe @ (jj) · reword HEAD (git)",
+    function(view)
+      require("rift.editor").open(view, view.adapter.kind == "jj" and "describe" or "reword")
+    end,
+  },
+  new = {
+    "new change on top of @ (jj)",
+    by_vcs(nil, function(view)
+      util.spawn(function()
+        local res = view.adapter:run({ "new" }, true)
+        if res.code ~= 0 then
+          return jj_fail("couldn't start a new change", res)
+        end
+        after(view)
+      end)
+    end, "git: c commits what's staged"),
+  },
+  finish = { "finish the edit", function(view) ops.finish(view.adapter) end },
+  abort = { "abort the edit", function(view) ops.abort(view.adapter) end },
+  log = { "commit graph", function(view) require("rift.log").open({ adapter = view.adapter }) end },
+  status = { "status", function(view) M.load(view) end },
+}
+
+M.HELP_GROUPS = {
+  { "Changes", { "stage", "unstage", "stage_all", "unstage_all", "move", "discard" } },
+  { "Commits", { "commit", "amend", "describe", "new", "finish", "abort" } },
+  { "View", { "select", "collapse", "next_file", "prev_file", "history", "log", "pick", "refresh", "close", "help" } },
+}
+
+local function describe(name)
+  local a = M.actions[name]
+  return a and a[1] or require("rift.actions").describe(name)
+end
+
+function M.help(view)
+  local jj = view.adapter.kind == "jj"
+  require("rift.help").open(nil, {
+    groups = M.HELP_GROUPS,
+    scopes = { "status", "panel" },
+    describe = describe,
+    extra = {
+      { "v s", jj and "squash the selected lines into @-" or "stage the selected lines" },
+      { jj and "v S" or "v u", jj and "split the selected lines into a new change" or "unstage the selected lines" },
+      { jj and "v m" or "v x", jj and "move the selected lines into another change" or "discard the selected lines" },
+      { "<leader>s", jj and "squash the hunk under the cursor" or "stage the hunk under the cursor" },
+      { "]c [c", "next / previous hunk (Vim)" },
+    },
+  })
+end
+
+--- Run a status action by name in the current view.
+function M.run(name)
+  local view = require("rift.view").get()
+  local a = M.actions[name]
+  if not a then
+    return util.warn("unknown status action " .. tostring(name))
+  end
+  if view and view.mode == "status" then
+    a[2](view)
+  end
+end
+
+--- Toggle a section open or closed.
+function M.toggle_section(view, name)
+  if name == "stashes" then
+    return util.notify("stash actions are coming with the branches view")
+  end
+  view.section_collapsed[name] = not view.section_collapsed[name]
+  M.compute_order(view)
+  view:render()
+end
+
+--- Open the status view. opts: { adapter? }
+function M.open(opts)
+  local rift = require("rift")
+  local a = (opts and opts.adapter) or rift._detect(opts)
+  if not a then
+    return
+  end
+  local View = require("rift.view")
+  local view = View.new(a)
+  view.status = true
+  view:create_layout()
+  M.load(view)
+  return view
+end
+
+return M

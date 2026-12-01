@@ -8,6 +8,10 @@ history) opens in the same screen: a file panel, the old side, and your side.
 - Branch compares start from the merge base, so you see only your changes. `m` flips it.
 - `]r` / `[r` step through a range one commit at a time. `]c` / `[c` stay hunk jumps.
 - The working-copy side is your real buffer: edit, `:w`, and the panel refreshes.
+- A status view (`:Rift`) that replaces lazygit's: stage, unstage and discard
+  whole files, single hunks or the lines you select (jj: squash into `@-`, split
+  into a new change, or move into any change on the branch), then write the
+  message in a split and `:w` to commit.
 - Built for monorepos: logs, file history, pickers and commit stepping only look at
   your branch since its merge base with trunk (`trunk()..@` in jj). `W` widens.
 - A commit graph (`:RiftLog`) from the merge base up: the cursor previews a commit,
@@ -26,7 +30,7 @@ lazy.nvim:
   cmd = { "Rift", "RiftPick", "RiftHistory", "RiftLog", "RiftClose" },
   opts = {},
   keys = {
-    { "<leader>gd", "<cmd>Rift<cr>", desc = "Diff working copy" },
+    { "<leader>gs", "<cmd>Rift<cr>", desc = "Status" },
     { "<leader>gD", "<cmd>RiftPick<cr>", desc = "Diff: pick what to compare" },
     { "<leader>gh", "<cmd>RiftHistory<cr>", desc = "File history" },
     { "<leader>gl", "<cmd>RiftLog<cr>", desc = "Commit graph of this branch" },
@@ -42,7 +46,8 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 
 | Command | Compares |
 | --- | --- |
-| `:Rift` | working copy changes (`HEAD` or `@-` → working copy) |
+| `:Rift` | the status view: your changes, staging and the commit editor |
+| `:Rift @` / `:Rift HEAD` | a plain diff of the working copy |
 | `:Rift main` | `main` → working copy |
 | `:Rift main...` | from the merge base of `main` → working copy |
 | `:Rift HEAD~3..HEAD` | two points, directly |
@@ -57,7 +62,32 @@ is a direct diff.
 
 ## Keys
 
-In the panel (`?` shows them all):
+In the status view (`:Rift`, `?` shows them all):
+
+| Key | git | jj |
+| --- | --- | --- |
+| `s` | stage the file or section | squash it into `@-` |
+| `u` | unstage | undo the last operation |
+| `S` | stage everything | split into a new change before `@` |
+| `U` | unstage everything | |
+| `m` | | move into another change on the branch |
+| `x` | discard (asks first) | restore it (asks first, `u` undoes) |
+| `c` | commit (everything tracked when nothing is staged) | describe `@` and start a new change |
+| `a` | amend HEAD | |
+| `d` | reword HEAD | describe `@` |
+| `n` | | new change on top of `@` |
+| `C` `A` | finish / abort an edit started from the graph | |
+| `<CR>` on a section | fold / unfold it | |
+| `1` `2` | status / commit graph | |
+
+In its diff windows, select lines and press `s` (stage or squash), `u`
+(unstage), `x` (discard), or in jj `S` (split) and `m` (move). `<leader>s`,
+`<leader>u` and `<leader>x` do the same for the hunk under the cursor. Inside a
+changed block the whole hunk moves; inside a block of added or removed lines,
+only the lines you selected do. In the commit editor, `:w` or `<C-s>` commits,
+`q` cancels and keeps a draft, and `<C-a>` switches to amend.
+
+In the diff panel (`?` shows them all):
 
 | Key | Does |
 | --- | --- |
@@ -116,6 +146,8 @@ require("rift").setup({
   max_file_size = 4 * 1024 * 1024,
   keymaps = {
     panel = { ["<CR>"] = "select", q = "close" --[[ … ]] },
+    status = { s = "stage", c = "commit" --[[ … ]] },
+    status_diff = { ["x s"] = "stage", ["n <leader>s"] = "stage" --[[ "<mode> <lhs>" ]] },
     diff = { ["<Tab>"] = "next_file" --[[ … ]] },
   },
 })
@@ -135,6 +167,5 @@ The tests build real temporary git and jj repos and drive rift headlessly.
 
 ## Roadmap
 
-Replacing lazygit: a status view with hunk and line staging (squash / split in
-jj), commit and describe, more graph actions and reordering, branches and
-remotes, stash and the jj op log, and conflict resolution.
+The rest of the lazygit replacement: more graph actions and reordering,
+branches and remotes, stash and the jj op log, and conflict resolution.

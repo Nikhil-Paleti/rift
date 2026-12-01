@@ -57,6 +57,8 @@ M.defaults = {
       ["O"] = "open_commit",
       ["W"] = "widen",
       ["L"] = "log",
+      ["1"] = "status",
+      ["2"] = "log",
       ["R"] = "refresh",
       ["gf"] = "goto_file",
       ["y"] = "copy_path",
@@ -73,11 +75,38 @@ M.defaults = {
       ["<leader>p"] = "pick",
       ["g?"] = "help",
     },
+    -- The status view (:Rift): these win over the panel keys there.
+    status = {
+      ["s"] = "stage", -- git: stage · jj: squash into @-
+      ["u"] = "unstage", -- git: unstage · jj: undo
+      ["x"] = "discard",
+      ["S"] = "stage_all", -- git: stage all · jj: split into a new change
+      ["U"] = "unstage_all",
+      ["m"] = "move", -- jj: move into another change
+      ["c"] = "commit",
+      ["a"] = "amend",
+      ["d"] = "describe", -- jj: describe @ · git: reword HEAD
+      ["n"] = "new",
+      ["C"] = "finish",
+      ["A"] = "abort",
+    },
+    -- In the diff windows of the status view: "<mode> <lhs>". x = visual.
+    status_diff = {
+      ["x s"] = "stage",
+      ["x u"] = "unstage",
+      ["x x"] = "discard",
+      ["x S"] = "split",
+      ["x m"] = "move",
+      ["n <leader>s"] = "stage",
+      ["n <leader>u"] = "unstage",
+      ["n <leader>x"] = "discard",
+    },
     -- The commit graph (:RiftLog).
     log = {
       ["<CR>"] = "open",
       ["o"] = "open",
       ["<2-LeftMouse>"] = "open",
+      ["1"] = "status",
       ["e"] = "edit",
       ["n"] = "new",
       ["C"] = "finish",

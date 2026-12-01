@@ -171,7 +171,8 @@ end
 --- Content of `path` at commit `id`, or nil when it doesn't exist there.
 ---@return string?
 function Git:show(id, path)
-  local res = self:run({ "cat-file", "blob", id .. ":" .. path })
+  -- id ":" is the index (stage 0).
+  local res = self:run({ "cat-file", "blob", (id == ":" and "" or id) .. ":" .. path })
   if res.code ~= 0 then
     return nil
   end

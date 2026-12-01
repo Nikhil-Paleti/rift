@@ -1,0 +1,367 @@
+local H = require("tests.helpers")
+local api = vim.api
+
+local function sections(v)
+  local out = {}
+  for _, f in ipairs(v.files) do
+    out[#out + 1] = f.section .. " " .. f.status .. " " .. f.path
+  end
+  table.sort(out)
+  return out
+end
+
+local LONG = {}
+for i = 1, 30 do
+  LONG[#LONG + 1] = "line " .. i
+end
+local function long(edit)
+  local lines = vim.deepcopy(LONG)
+  for k, v in pairs(edit or {}) do
+    lines[k] = v
+  end
+  return table.concat(lines, "\n") .. "\n"
+end
+
+--- A git repo with list.txt committed, then edited at lines 3 and 25.
+local function git_hunks()
+  local dir = H.git_repo()
+  H.write(dir, "list.txt", long())
+  H.sh(dir, "git add list.txt && git commit -qm list")
+  H.write(dir, "list.txt", long({ [3] = "three", [25] = "twenty-five" }))
+  return dir
+end
+
+--- Open `path` from the panel and put the cursor in the right diff window on `lnum`.
+local function open_right(v, pattern, lnum)
+  H.goto_row(v, pattern)
+  H.keys("<CR>")
+  api.nvim_set_current_win(v.wins.right)
+  api.nvim_win_set_cursor(v.wins.right, { lnum, 0 })
+end
+
+local function stub_input(answer)
+  local real = vim.ui.input
+  vim.ui.input = function(_, cb)
+    cb(answer)
+  end
+  return function()
+    vim.ui.input = real
+  end
+end
+
+return {
+  {
+    "git: :Rift opens status with staged, unstaged and untracked sections",
+    function()
+      local dir = H.git_repo()
+      H.write(dir, "README.md", "# demo\nmore\n")
+      H.sh(dir, "git add README.md")
+      local v = H.status(dir)
+      H.eq({ "staged M README.md", "unstaged M src/util.lua", "untracked ? notes.txt" }, sections(v))
+      local text = table.concat(H.panel_lines(v), "\n")
+      H.contains(text, "Staged 1")
+      H.contains(text, "Unstaged 1")
+      H.contains(text, "Untracked 1")
+      H.contains(text, "⎇ feature")
+      H.contains(text, "↑2") -- f2 and f3 aren't on origin/feature
+    end,
+  },
+  {
+    "git: an unstaged file diffs the index against your real file",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "util.lua")
+      H.keys("<CR>")
+      H.eq("return { a = 1 }", H.buf_text(v.wins.left))
+      H.eq(dir .. "/src/util.lua", api.nvim_buf_get_name(api.nvim_win_get_buf(v.wins.right)))
+    end,
+  },
+  {
+    "git: s stages a file and u unstages it",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "util.lua")
+      H.keys("s")
+      H.eq({ "staged M src/util.lua", "untracked ? notes.txt" }, sections(v))
+      H.goto_row(v, "util.lua")
+      H.keys("u")
+      H.eq({ "unstaged M src/util.lua", "untracked ? notes.txt" }, sections(v))
+      H.goto_row(v, "notes.txt")
+      H.keys("s")
+      H.eq("A  notes.txt", H.sh(dir, "git status --short notes.txt"))
+    end,
+  },
+  {
+    "git: s on a section header stages the whole section, S stages everything",
+    function()
+      local dir = H.git_repo()
+      H.write(dir, "README.md", "# changed\n")
+      local v = H.status(dir)
+      H.goto_row(v, "Unstaged")
+      H.keys("s")
+      H.eq({ "staged M README.md", "staged M src/util.lua", "untracked ? notes.txt" }, sections(v))
+      H.keys("S")
+      H.eq({ "staged A notes.txt", "staged M README.md", "staged M src/util.lua" }, sections(v))
+      H.keys("U")
+      H.eq({ "unstaged M README.md", "unstaged M src/util.lua", "untracked ? notes.txt" }, sections(v))
+    end,
+  },
+  {
+    "git: <leader>s stages only the hunk under the cursor",
+    function()
+      local dir = git_hunks()
+      local v = H.status(dir)
+      open_right(v, "list.txt", 3)
+      H.keys("<leader>s")
+      H.eq(long({ [3] = "three" }), H.sh(dir, "git show :list.txt") .. "\n")
+      H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.read(dir, "list.txt"))
+      local s = sections(v)
+      H.contains(s, "staged M list.txt")
+      H.contains(s, "unstaged M list.txt")
+    end,
+  },
+  {
+    "git: selected added lines stage on their own",
+    function()
+      local dir = H.git_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "git add list.txt && git commit -qm list")
+      local lines = vim.deepcopy(LONG)
+      table.insert(lines, 11, "new a")
+      table.insert(lines, 12, "new b")
+      table.insert(lines, 13, "new c")
+      H.write(dir, "list.txt", table.concat(lines, "\n") .. "\n")
+      local v = H.status(dir)
+      open_right(v, "list.txt", 12)
+      H.keys("Vs")
+      local staged = vim.split(H.sh(dir, "git show :list.txt"), "\n")
+      H.eq("new b", staged[11])
+      H.eq("line 11", staged[12])
+      H.eq(31, #staged)
+    end,
+  },
+  {
+    "git: a staged hunk unstages from the staged diff",
+    function()
+      local dir = git_hunks()
+      H.sh(dir, "git add list.txt")
+      local v = H.status(dir)
+      open_right(v, "list.txt", 25)
+      H.keys("<leader>u")
+      H.eq(long({ [3] = "three" }), H.sh(dir, "git show :list.txt") .. "\n")
+    end,
+  },
+  {
+    "git: x discards a hunk after asking, and a file",
+    function()
+      local dir = git_hunks()
+      local v = H.status(dir)
+      open_right(v, "list.txt", 25)
+      local asked = H.answer(true, function()
+        H.keys("<leader>x")
+      end)
+      H.eq(1, #asked)
+      H.eq(long({ [3] = "three" }), H.read(dir, "list.txt"))
+      H.goto_row(v, "util.lua")
+      asked = H.answer(false, function()
+        H.keys("x")
+      end)
+      H.eq(1, #asked)
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.answer(true, function()
+        H.keys("x")
+      end)
+      H.eq("return { a = 1 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: c opens the editor and :w commits what's staged",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "util.lua")
+      H.keys("s")
+      H.keys("c")
+      local ed = require("rift.editor").current
+      H.ok(ed, "editor opened")
+      H.eq("gitcommit", vim.bo[ed.buf].filetype)
+      H.contains(table.concat(api.nvim_buf_get_lines(ed.buf, 0, -1, false), "\n"), "#   M  src/util.lua")
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "Bump a" })
+      vim.cmd("stopinsert")
+      vim.cmd("write")
+      H.settle()
+      H.eq("Bump a", H.sh(dir, "git log -1 --format=%s"))
+      H.eq(nil, require("rift.editor").current)
+      H.eq({ "untracked ? notes.txt" }, sections(v))
+    end,
+  },
+  {
+    "git: c with nothing staged commits every tracked change",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      H.keys("c")
+      local ed = require("rift.editor").current
+      H.contains(table.concat(api.nvim_buf_get_lines(ed.buf, 0, -1, false), "\n"), "like -a")
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "All of it" })
+      H.keys("<Esc><C-s>")
+      H.eq("All of it", H.sh(dir, "git log -1 --format=%s"))
+      H.eq("", H.sh(dir, "git status --short --untracked-files=no"))
+    end,
+  },
+  {
+    "git: q keeps a draft and d rewords HEAD",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "util.lua")
+      H.keys("s")
+      H.keys("c")
+      local ed = require("rift.editor").current
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "half written" })
+      H.keys("<Esc>q")
+      H.eq(nil, require("rift.editor").current)
+      H.keys("c")
+      ed = require("rift.editor").current
+      H.eq("half written", api.nvim_buf_get_lines(ed.buf, 0, 1, false)[1])
+      H.keys("<Esc>q")
+      H.keys("d")
+      ed = require("rift.editor").current
+      H.eq("f3", api.nvim_buf_get_lines(ed.buf, 0, 1, false)[1])
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "f3, reworded" })
+      H.keys("<C-s>")
+      H.eq("f3, reworded", H.sh(dir, "git log -1 --format=%s"))
+      -- The staged change is still staged, not folded into the reword.
+      H.eq("M  src/util.lua", H.sh(dir, "git status --short src/util.lua"))
+    end,
+  },
+  {
+    "git: <CR> on a section folds it, and 2 opens the graph",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "Untracked")
+      H.keys("<CR>")
+      H.ok(not H.find_line(v, "notes.txt"), "untracked folded")
+      H.keys("<CR>")
+      H.ok(H.find_line(v, "notes.txt"), "untracked open again")
+      H.keys("2")
+      H.ok(require("rift.log").get(), "log opened")
+    end,
+  },
+  -- jj --------------------------------------------------------------------------
+  {
+    "jj: status shows @ and its parent, and s squashes a file into @-",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      local v = H.status(dir)
+      H.eq({ "parent A src/new.lua", "wc A notes.txt", "wc M src/util.lua" }, sections(v))
+      local text = table.concat(H.panel_lines(v), "\n")
+      H.contains(text, "Working copy @ 2")
+      H.contains(text, "f3")
+      H.goto_row(v, "util.lua")
+      H.keys("s")
+      H.eq("return { a = 2 }", H.sh(dir, "jj file show -r @- src/util.lua 2>/dev/null"))
+      H.eq({ "parent A src/new.lua", "parent M src/util.lua", "wc A notes.txt" }, sections(v))
+      H.eq("f3", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+    end,
+  },
+  {
+    "jj: <leader>s squashes one hunk into @- and keeps the rest in @",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "jj commit -m list 2>/dev/null")
+      H.write(dir, "list.txt", long({ [3] = "three", [25] = "twenty-five" }))
+      local v = H.status(dir)
+      open_right(v, "list.txt", 25)
+      H.keys("<leader>s")
+      H.eq(long({ [25] = "twenty-five" }), H.sh(dir, "jj file show -r @- list.txt 2>/dev/null") .. "\n")
+      H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.read(dir, "list.txt"))
+      H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.sh(dir, "jj file show -r @ list.txt 2>/dev/null") .. "\n")
+      H.eq("list", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+    end,
+  },
+  {
+    "jj: S splits the selection into a new change before @",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "jj commit -m list 2>/dev/null")
+      H.write(dir, "list.txt", long({ [3] = "three", [25] = "twenty-five" }))
+      local v = H.status(dir)
+      open_right(v, "list.txt", 3)
+      local restore = stub_input("third line")
+      H.keys("VS")
+      restore()
+      H.eq("third line", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("list", H.sh(dir, "jj log --no-graph -r @-- -T description 2>/dev/null"))
+      H.eq(long({ [3] = "three" }), H.sh(dir, "jj file show -r @- list.txt 2>/dev/null") .. "\n")
+      H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.read(dir, "list.txt"))
+    end,
+  },
+  {
+    "jj: m moves a file into an older change on the branch",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "util.lua")
+      local real = vim.ui.select
+      vim.ui.select = function(items, opts, cb)
+        for _, it in ipairs(items) do
+          if opts.format_item(it):find("f1", 1, true) then
+            return cb(it)
+          end
+        end
+        error("f1 not offered")
+      end
+      H.keys("m")
+      vim.ui.select = real
+      H.eq("return { a = 2 }", H.sh(dir, "jj file show -r 'description(exact:\"f1\n\")' src/util.lua 2>/dev/null"))
+      H.eq({ "parent A src/new.lua", "wc A notes.txt" }, sections(v))
+    end,
+  },
+  {
+    "jj: x restores a file after asking, u undoes it, d describes @",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      local v = H.status(dir)
+      H.goto_row(v, "util.lua")
+      H.answer(true, function()
+        H.keys("x")
+      end)
+      H.eq("return { a = 1 }\n", H.read(dir, "src/util.lua"))
+      H.keys("u")
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.keys("d")
+      local ed = require("rift.editor").current
+      H.eq("jjdescription", vim.bo[ed.buf].filetype)
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "Tidy util" })
+      H.keys("<Esc><C-s>")
+      H.eq("Tidy util", H.sh(dir, "jj log --no-graph -r @ -T description 2>/dev/null"))
+      H.keys("c")
+      ed = require("rift.editor").current
+      H.eq("Tidy util", api.nvim_buf_get_lines(ed.buf, 0, 1, false)[1])
+      H.keys("<C-s>")
+      H.eq("Tidy util", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq({ "parent A notes.txt", "parent M src/util.lua" }, sections(v))
+    end,
+  },
+}

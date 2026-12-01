@@ -11,7 +11,7 @@ vim.api.nvim_create_user_command("Rift", function(o)
   rift().open(o.args)
 end, {
   nargs = "*",
-  desc = "rift: diff the working copy, or a revision / range (A, A..B, A...B)",
+  desc = "rift: status of your changes, or diff a revision / range (A, A..B, A...B)",
   complete = function(lead)
     return rift().complete(lead)
   end,

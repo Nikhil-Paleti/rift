@@ -32,13 +32,22 @@ M.list = {
   open_commit = { "open whole commit", function(v) v:open_commit() end },
   widen = { "file history: all ⇄ this branch", function(v) v:widen() end },
   log = { "commit graph of this branch", function(v) require("rift.log").open({ adapter = v.adapter }) end },
+  status = { "status: stage, squash, commit", function(v) require("rift.status").load(v) end },
   refresh = { "refresh", function(v) v:refresh() end },
   goto_file = { "edit file in your last tab", function(v) v:goto_file() end },
   copy_path = { "copy path", function(v) v:copy_path() end },
   focus_panel = { "focus the panel", function(v) v:focus_panel() end },
   toggle_panel = { "show / hide panel", function(v) v:toggle_panel() end },
   close = { "close rift", function(v) v:close() end },
-  help = { "this help", function(v) require("rift.help").open(v) end },
+  help = {
+    "this help",
+    function(v)
+      if v.mode == "status" then
+        return require("rift.status").help(v)
+      end
+      require("rift.help").open(v)
+    end,
+  },
 }
 
 function M.run(name)

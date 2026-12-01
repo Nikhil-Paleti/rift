@@ -56,12 +56,28 @@ end
 ---@param opts? { adapter?: table, path?: string }
 ---@return table? view
 function M.open(what, opts)
+  if what == nil or what == "" then
+    return M.status(opts)
+  end
   local spec = type(what) == "table" and what or require("rift.spec").parse(what or "")
   local view = new_view(opts)
   if view then
     view:load(spec, { path = opts and opts.path })
   end
   return view
+end
+
+--- The status view: your changes in sections, with staging (git) or squash
+--- and split (jj), and the commit editor. Reuses the rift view in this tab.
+---@param opts? { adapter?: table }
+function M.status(opts)
+  ensure_setup()
+  local view = require("rift.view").get()
+  if view and not (opts and opts.adapter) then
+    require("rift.status").load(view)
+    return view
+  end
+  return require("rift.status").open(opts)
 end
 
 --- Open one commit out of a log list, ready to step with ]r / [r.

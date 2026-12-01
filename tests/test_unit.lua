@@ -105,4 +105,24 @@ return {
       H.eq({ "lua/rift" }, names)
     end,
   },
+  {
+    "hunks: a changed block moves whole, a pure block line by line",
+    function()
+      local hunks = require("rift.hunks")
+      local from = { "a", "b", "c", "d", "e" }
+      local to = { "a", "B", "c", "d", "x", "y", "e" }
+      -- Selecting inside the changed line takes that hunk only.
+      H.eq({ "a", "B", "c", "d", "e" }, (hunks.move(from, to, "to", 2, 2)))
+      -- Selecting one of two added lines takes just that line.
+      H.eq({ "a", "b", "c", "d", "y", "e" }, (hunks.move(from, to, "to", 6, 6)))
+      -- A selection over both hunks takes both.
+      local new, n = hunks.move(from, to, "to", 1, 7)
+      H.eq(to, new)
+      H.eq(2, n)
+      -- Selected deleted lines go; the rest stay.
+      H.eq({ "a", "c", "d", "e" }, (hunks.move({ "a", "b", "c", "d", "e" }, { "a", "e" }, "from", 2, 2)))
+      -- Nothing selected that changed.
+      H.eq(nil, (hunks.move(from, to, "to", 4, 4)))
+    end,
+  },
 }

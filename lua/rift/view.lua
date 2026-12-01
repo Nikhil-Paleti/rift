@@ -133,13 +133,45 @@ end
 
 function View:install_panel_keys()
   local buf = self.panel_buf
-  for lhs, action in pairs(config.options.keymaps.panel) do
+  local km = config.options.keymaps
+  local keys = {}
+  for lhs, action in pairs(km.panel) do
     if action then
-      vim.keymap.set("n", lhs, function()
-        require("rift.actions").run(action)
-      end, { buffer = buf, nowait = true, silent = true, desc = "rift: " .. action })
+      keys[lhs] = { panel = action }
     end
   end
+  for lhs, action in pairs(km.status or {}) do
+    if action then
+      keys[lhs] = keys[lhs] or {}
+      keys[lhs].status = action
+    end
+  end
+  for lhs, k in pairs(keys) do
+    vim.keymap.set("n", lhs, function()
+      if k.status and self.mode == "status" then
+        require("rift.status").run(k.status)
+      elseif k.panel then
+        require("rift.actions").run(k.panel)
+      end
+    end, { buffer = buf, nowait = true, silent = true, desc = "rift: " .. (k.status or k.panel) })
+  end
+end
+
+--- Map `lhs` in `mode` on `buf`. On your real files the mapping it replaces
+--- is saved and put back when rift closes.
+function View:map_buf(buf, mode, lhs, fn, real, desc)
+  if real then
+    local saved = self.real_maps[buf] or {}
+    local key = mode .. " " .. lhs
+    if saved[key] == nil then
+      local old = api.nvim_buf_call(buf, function()
+        return vim.fn.maparg(lhs, mode, false, true)
+      end)
+      saved[key] = (old and old.buffer == 1) and old or false
+    end
+    self.real_maps[buf] = saved
+  end
+  vim.keymap.set(mode, lhs, fn, { buffer = buf, silent = true, desc = desc })
 end
 
 local function map_diff_keys(self, buf, real)
@@ -147,40 +179,29 @@ local function map_diff_keys(self, buf, real)
   if not real then
     maps = vim.tbl_extend("force", maps, config.options.keymaps.scratch)
   end
-  local saved = real and (self.real_maps[buf] or {}) or nil
   for lhs, action in pairs(maps) do
     if action then
-      if real then
-        if saved[lhs] == nil then
-          local old = api.nvim_buf_call(buf, function()
-            return vim.fn.maparg(lhs, "n", false, true)
-          end)
-          saved[lhs] = (old and old.buffer == 1) and old or false
-        end
-      end
-      vim.keymap.set("n", lhs, function()
+      self:map_buf(buf, "n", lhs, function()
         if View.get() then
           require("rift.actions").run(action)
         else
           -- This is your file, opened outside rift: behave normally.
           api.nvim_feedkeys(vim.keycode(lhs), "n", false)
         end
-      end, { buffer = buf, silent = true, desc = "rift: " .. action })
+      end, real, "rift: " .. action)
     end
-  end
-  if real then
-    self.real_maps[buf] = saved
   end
 end
 
 function View:unmap_real_buffers()
   for buf, saved in pairs(self.real_maps) do
     if api.nvim_buf_is_valid(buf) then
-      for lhs, old in pairs(saved) do
-        pcall(vim.keymap.del, "n", lhs, { buffer = buf })
+      for key, old in pairs(saved) do
+        local mode, lhs = key:match("^(%a) (.+)$")
+        pcall(vim.keymap.del, mode, lhs, { buffer = buf })
         if old then
           api.nvim_buf_call(buf, function()
-            pcall(vim.fn.mapset, "n", false, old)
+            pcall(vim.fn.mapset, mode, false, old)
           end)
         end
       end
@@ -416,6 +437,9 @@ function View:load(spec, opts)
 end
 
 function View:refresh()
+  if self.mode == "status" then
+    return require("rift.status").load(self, { keep = true })
+  end
   if self.mode == "history" and self.history then
     return self:load_history(self.history.path, { keep = true, back = self.history.back })
   end
@@ -498,6 +522,9 @@ function View:left_rev_label(r)
 end
 
 function View:open_file(idx, opts)
+  if self.mode == "status" then
+    return require("rift.status").open_file(self, idx, opts)
+  end
   opts = opts or {}
   local f = self.files[idx]
   if not f then
@@ -548,7 +575,7 @@ function View:prefetch(idx)
     end
   end
   local nxt = pos and self.order[pos + 1]
-  local f = nxt and self.files[nxt]
+  local f = self.mode == "files" and nxt and self.files[nxt]
   local r = self.resolved
   if not f or f.status == "A" or f.status == "?" then
     return
@@ -618,7 +645,9 @@ function View:select()
   if not item then
     return
   end
-  if item.kind == "dir" then
+  if item.kind == "section" then
+    require("rift.status").toggle_section(self, item.name)
+  elseif item.kind == "dir" then
     self.collapsed[item.path] = not self.collapsed[item.path] or nil
     self:render()
   elseif item.kind == "file" then
@@ -631,6 +660,18 @@ end
 function View:collapse()
   local item = self:item_at_cursor()
   if not item or item.kind == "entry" then
+    return
+  end
+  if self.mode == "status" then
+    local name = item.kind == "section" and item.name or self.files[item.idx].section
+    if not self.section_collapsed[name] then
+      require("rift.status").toggle_section(self, name)
+    end
+    for lnum, it in pairs(self.line_map) do
+      if it and it.kind == "section" and it.name == name then
+        api.nvim_win_set_cursor(self.wins.panel, { lnum, 0 })
+      end
+    end
     return
   end
   if item.kind == "dir" and not self.collapsed[item.path] then
@@ -660,6 +701,13 @@ function View:collapse()
 end
 
 function View:set_all_collapsed(collapsed)
+  if self.mode == "status" then
+    for _, sec in ipairs(self.status_info and self.status_info.sections or {}) do
+      self.section_collapsed[sec.name] = collapsed or nil
+    end
+    require("rift.status").compute_order(self)
+    return self:render()
+  end
   self.collapsed = {}
   if collapsed and self.tree_root then
     local function walk(node)
@@ -674,6 +722,9 @@ function View:set_all_collapsed(collapsed)
 end
 
 function View:toggle_tree()
+  if self.mode == "status" then
+    return
+  end
   self.tree = not self.tree
   self.order = panel.display_order(self)
   self:render()
@@ -728,6 +779,9 @@ function View:step(dir)
   if self.mode == "history" then
     return self:next_entry(dir)
   end
+  if self.mode == "status" then
+    return util.notify("2 opens the commit graph to step through commits")
+  end
   util.spawn(function()
     local steps = self.steps
     local idx
@@ -766,6 +820,9 @@ end
 function View:back()
   if self.mode == "history" and self.history and self.history.back then
     local b = self.history.back
+    if b.status then
+      return require("rift.status").load(self, { path = b.path })
+    end
     return self:load(b.spec, { path = b.path })
   end
   local steps = self.steps
@@ -811,6 +868,8 @@ function View:load_history(path, opts)
   local back = opts.back
   if back == nil and self.mode == "files" and self.spec then
     back = { spec = self.spec, path = path }
+  elseif back == nil and self.mode == "status" then
+    back = { status = true, path = path }
   end
   local keep_id = opts.keep and self.history and self.history.entries and self.history.entries[self.current or 0]
   self.mode = "history"

@@ -374,6 +374,9 @@ M.STATUS_HL = STATUS_HL
 M.counts = counts
 
 local function panel_winbar(view)
+  if view.mode == "status" then
+    return require("rift.status").winbar(view)
+  end
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
   end
@@ -389,7 +392,9 @@ function M.render(view)
     return
   end
   local b = builder()
-  if view.mode == "history" then
+  if view.mode == "status" then
+    require("rift.status").render_panel(b, view)
+  elseif view.mode == "history" then
     render_history(b, view)
   else
     header_compare(b, view)
