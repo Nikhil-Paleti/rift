@@ -415,7 +415,7 @@ return {
     end,
   },
   {
-    ":RiftPR with no number lists the open PRs to pick from",
+    ":RiftPR with no number lists your open PRs to pick from",
     function()
       local dir, d = H.git_repo(), gh_dir()
       write_pr(d, dir)
@@ -429,14 +429,102 @@ return {
         H.settle()
       end)
       H.settle()
-      H.eq(2, #seen)
+      H.eq(5, #seen) -- 2 PRs, then the 3 other views
       H.contains(seen[2], "Docs")
+      H.contains(seen[3], "→ Mine closed")
       H.contains(seen[2], "draft")
       -- GitHub filters and sorts: one search, never the whole PR list.
-      H.contains(calls(d), "q=repo:acme/widget is:pr is:open sort:updated-desc")
+      H.contains(calls(d), "q=repo:acme/widget is:pr is:open author:@me sort:updated-desc")
       H.contains(calls(d), "first=50")
       H.ok(H.view() and H.view().spec.pr, "picking opened the PR")
       reset_gh()
+    end,
+  },
+  {
+    "the PR list's other views are rows at the end without snacks",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      write_list(d, {
+        { number = 7, title = "Make run return 2", author = { login = "alice" }, headRefName = "feature", baseRefName = "main", reviewDecision = "APPROVED" },
+      })
+      vim.cmd("cd " .. vim.fn.fnameescape(dir))
+      local real, rounds = vim.ui.select, {}
+      local wants = { "→ Review requests", "#7" }
+      vim.ui.select = function(items, opts, cb)
+        local texts = {}
+        for _, it in ipairs(items) do
+          texts[#texts + 1] = it.text
+        end
+        rounds[#rounds + 1] = { title = opts.prompt, texts = texts }
+        local want = table.remove(wants, 1)
+        for _, it in ipairs(items) do
+          if want and it.text:find(want, 1, true) then
+            return cb(it)
+          end
+        end
+        cb(nil)
+      end
+      local ok, err = pcall(function()
+        vim.cmd("RiftPR")
+        H.settle()
+        H.settle()
+      end)
+      vim.ui.select = real
+      assert(ok, err)
+      H.eq(2, #rounds)
+      H.contains(rounds[1].title, "[Mine open]")
+      H.contains(rounds[2].title, "[Review requests]")
+      H.contains(calls(d), "is:open user-review-requested:@me sort:updated-desc")
+      H.contains(rounds[1].texts[1], "✓ approved")
+      H.not_contains(rounds[1].texts[1], "alice") -- your own views leave your name out
+      H.contains(rounds[2].texts[1], "alice")
+      H.contains(rounds[2].texts[2], "→ Mine open")
+      H.ok(H.view() and H.view().spec.pr, "picking opened the PR")
+      reset_gh()
+    end,
+  },
+  {
+    "in snacks, Tab and S-Tab switch the PR list's views",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_list(d, {}, 0)
+      local captured
+      _G.Snacks = { picker = { pick = function(opts)
+        captured = opts
+      end } }
+      local ok, err = pcall(function()
+        vim.cmd("cd " .. vim.fn.fnameescape(dir))
+        vim.cmd("RiftPR")
+        H.settle()
+        H.contains(captured.title, "Pull requests · acme/widget   [Mine open]  Mine closed")
+        H.eq(1, #captured.items)
+        H.contains(captured.items[1].text, "You have no open PRs here")
+        local function press(lhs)
+          local name = captured.win.input.keys[lhs][1]
+          H.eq(captured.win.input.keys[lhs], captured.win.list.keys[lhs])
+          captured.actions[name].action({ input = { get = function()
+            return ""
+          end }, close = function() end })
+          vim.wait(50)
+          H.settle()
+        end
+        press("<S-Tab>")
+        H.contains(captured.title, "[All open]")
+        H.contains(calls(d), "q=repo:acme/widget is:pr is:open sort:updated-desc")
+        write_list(d, {
+          { number = 9, title = "Old fix", author = { login = "nikhil" }, headRefName = "a", baseRefName = "main", state = "MERGED" },
+        }, 30)
+        press("<Tab>")
+        press("<Tab>")
+        H.contains(captured.title, "[Mine closed]")
+        H.contains(calls(d), "is:closed author:@me")
+        H.contains(captured.items[1].text, "merged")
+        H.contains(captured.items[2].text, "29 more")
+      end)
+      _G.Snacks = nil
+      reset_gh()
+      assert(ok, err)
     end,
   },
   {

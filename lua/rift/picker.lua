@@ -23,18 +23,51 @@ local function pad(s, w)
   return n < w and (s .. string.rep(" ", w - n)) or s
 end
 
+--- Whether select() will use the snacks picker.
+function M.uses_snacks()
+  return has_snacks() and config.options.picker ~= "select"
+end
+
+--- What's typed in a snacks picker's search box.
+local function typed(picker)
+  local ok, text = pcall(function()
+    return picker.input:get()
+  end)
+  return ok and type(text) == "string" and text or ""
+end
+
 --- Generic select. items: { chunks, text?, preview_lines?, preview_cmd?, ... }
+--- opts.keys: { { lhs, desc, run = function(typed_text) } } extra keys in the
+--- snacks picker; each closes it and runs with what was typed.
+--- opts.fallback_items: items only vim.ui.select shows (it has no keys).
 function M.select(items, opts, on_choice)
   opts = opts or {}
-  for _, it in ipairs(items) do
-    it.text = it.text or plain(it.chunks)
-  end
-  if has_snacks() and config.options.picker ~= "select" then
+  if M.uses_snacks() then
+    for _, it in ipairs(items) do
+      it.text = it.text or plain(it.chunks)
+    end
     local with_preview = opts.preview ~= false
+    local actions, keys = {}, {}
+    for i, k in ipairs(opts.keys or {}) do
+      local name = "rift_key_" .. i
+      actions[name] = {
+        action = function(picker)
+          local text = typed(picker)
+          picker:close()
+          vim.schedule(function()
+            k.run(text)
+          end)
+        end,
+        desc = k.desc,
+      }
+      keys[k.lhs] = { name, mode = { "i", "n" }, desc = k.desc }
+    end
     _G.Snacks.picker.pick({
       source = "rift",
       title = opts.title,
       items = items,
+      actions = next(actions) and actions or nil,
+      win = next(keys) and { input = { keys = keys }, list = { keys = keys } } or nil,
       format = function(item)
         return item.chunks
       end,
@@ -64,6 +97,10 @@ function M.select(items, opts, on_choice)
       end,
     })
     return
+  end
+  items = vim.list_extend(vim.list_extend({}, items), opts.fallback_items or {})
+  for _, it in ipairs(items) do
+    it.text = it.text or plain(it.chunks)
   end
   vim.ui.select(items, {
     prompt = opts.title,

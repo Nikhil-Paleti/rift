@@ -24,8 +24,8 @@ COMMANDS                                                    *rift-commands*
 :RiftBranches        Branches (jj: bookmarks) and remotes. See |rift-branches|.
 :RiftStash           Stashes (git) or the operation log (jj). See
                      |rift-stash|.
-:RiftPR [n]          Review GitHub pull request {n}, or pick one of the
-                     open ones. See |rift-pr|.
+:RiftPR [n]          Review GitHub pull request {n}, or pick one from
+                     your PRs, review requests or all open. See |rift-pr|.
 :RiftClose           Close the rift tab.
 
 LUA                                                              *rift-lua*
@@ -189,6 +189,15 @@ review threads under their lines. It uses the GitHub CLI (`gh`): the host
 comes from the repo's remote, so GitHub Enterprise works once you run
 `gh auth login --hostname <host>`. PR commits are fetched into
 refs/rift/pr/ when they're missing. jj repos need to be colocated.
+
+With no number, :RiftPR lists PRs, opening on your open ones. Each view is
+one GitHub search, newest activity first, at most `pr.limit` (50) rows:
+  Mine open        your open PRs
+  Mine closed      your merged and closed PRs
+  Review requests  open PRs asking you (by name, not your teams) to review
+  All open         everyone's open PRs
+In the snacks picker <Tab> / <S-Tab> switch views (they replace snacks'
+multi-select there). With vim.ui.select the other views are the last rows.
 
 In the diff windows:
   c       comment on the line (visual: on the selected lines)

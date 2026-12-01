@@ -45,7 +45,7 @@ end, { desc = "rift: stashes (git) or the operation log (jj)" })
 
 vim.api.nvim_create_user_command("RiftPR", function(o)
   rift().pr(o.args ~= "" and o.args or nil)
-end, { nargs = "?", desc = "rift: review a GitHub PR (number), or pick from the open ones" })
+end, { nargs = "?", desc = "rift: review a GitHub PR (number), or pick from your PRs, review requests or all open" })
 
 vim.api.nvim_create_user_command("RiftClose", function()
   rift().close()

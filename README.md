@@ -73,7 +73,7 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:RiftLog [revs]` | the commit graph of this branch, or of a revset / range |
 | `:RiftBranches` | branches (jj: bookmarks) and remotes: push, fetch, pull |
 | `:RiftStash` | stashes (git) or the operation log (jj) |
-| `:RiftPR [n]` | review a GitHub pull request (no number: pick from the open ones) |
+| `:RiftPR [n]` | review a GitHub pull request (no number: pick from your PRs, review requests or all open) |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -248,9 +248,13 @@ buffer-local mappings on those keys come back when rift closes.
 
 ## PR review
 
-`:RiftPR` lists the repo's open pull requests. Pick one and it opens in the
-compare view against its base, with review threads drawn under their lines.
-It works in git repos and colocated jj repos.
+`:RiftPR` lists pull requests, opening on your own open ones. `<Tab>` /
+`<S-Tab>` switch between **Mine open**, **Mine closed** (merged and closed),
+**Review requests** (asked of you by name) and **All open**. Each view is one
+GitHub search, most recently updated first and capped at `pr.limit` (50), so
+it stays quick in a monorepo with thousands of PRs. Pick one and it opens in
+the compare view against its base, with review threads drawn under their
+lines. It works in git repos and colocated jj repos.
 
 It talks to GitHub through the [GitHub CLI](https://cli.github.com) (`gh`), so
 there's nothing new to sign in to. The server comes from the repo's own remote,

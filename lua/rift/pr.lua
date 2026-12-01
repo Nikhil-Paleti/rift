@@ -181,28 +181,119 @@ function M.open(number, opts)
   end)
 end
 
---- The open PRs, most recently updated first, in the picker.
-function M.pick(home, git, repo)
-  local list, err = gh.search(git.root, repo, "is:open")
-  if not list then
-    return util.warn(err)
+--- The PR list's views, one GitHub search each. Space g p opens on the first.
+M.views = {
+  { name = "Mine open", q = "is:open author:@me", empty = "You have no open PRs here", mine = true },
+  { name = "Mine closed", q = "is:closed author:@me", empty = "You have no closed PRs here", mine = true },
+  -- Asked of you by name: team requests (code owners) would bury these.
+  { name = "Review requests", q = "is:open user-review-requested:@me", empty = "Nobody is waiting on your review" },
+  { name = "All open", q = "is:open", empty = "No open PRs" },
+}
+
+local REVIEW_MARK = {
+  approved = { "✓ approved", "RiftAdded" },
+  changes = { "✗ changes", "RiftRemoved" },
+}
+
+local function pr_item(p, show_author)
+  local chunks = { { ("#%-6d"):format(p.number), "RiftHash" }, { " " }, { p.title, "RiftFile" } }
+  local function add(text, hl)
+    chunks[#chunks + 1] = { "  " .. text, hl }
   end
-  if #list == 0 then
-    return util.notify("no open PRs in " .. repo.slug)
+  if p.state == "merged" or p.state == "closed" then
+    add(p.state, p.state == "merged" and "RiftTagRemote" or "RiftDim")
+  elseif p.draft then
+    add("draft", "RiftTag")
+  end
+  if p.state == "open" and REVIEW_MARK[p.review] then
+    add(REVIEW_MARK[p.review][1], REVIEW_MARK[p.review][2])
+  end
+  local ago = M.ago(p.updated_at)
+  if ago ~= "" then
+    add(ago, "RiftDim")
+  end
+  if show_author then
+    add(p.author, "RiftPRAuthor")
+  end
+  add(p.head_ref .. " → " .. p.base_ref, "RiftDim")
+  local preview = { "# " .. p.title, "", ("#%d by %s · `%s` → `%s` · %s"):format(p.number, p.author, p.head_ref, p.base_ref, p.state), "" }
+  vim.list_extend(preview, vim.split(p.body:gsub("\r", ""), "\n", { plain = true }))
+  return { chunks = chunks, preview_lines = preview, preview_title = "#" .. p.number, number = p.number }
+end
+
+--- "Pull requests · acme/mono   [Mine open]  Mine closed  …"
+local function tabs_title(repo, current)
+  local parts = {}
+  for i, view in ipairs(M.views) do
+    parts[#parts + 1] = i == current and ("[" .. view.name .. "]") or view.name
+  end
+  return ("Pull requests · %s   %s"):format(repo.slug, table.concat(parts, "  "))
+end
+
+--- The PR list, on view `index` (default: your open PRs). Every view is one
+--- GitHub search, so it's as quick in a monorepo as in a small repo. In the
+--- snacks picker <Tab> / <S-Tab> switch views; vim.ui.select lists the other
+--- views as rows at the end.
+function M.pick(home, git, repo, index)
+  index = index or 1
+  local view = M.views[index]
+  local list, total = gh.search(git.root, repo, view.q)
+  if not list then
+    return util.warn(total)
+  end
+  local function go(i)
+    util.spawn(function()
+      M.pick(home, git, repo, (i - 1) % #M.views + 1)
+    end)
   end
   local items = {}
   for _, p in ipairs(list) do
-    local chunks = { { ("#%-5d"):format(p.number), "RiftHash" }, { " " }, { p.title, "RiftFile" } }
-    if p.draft then
-      chunks[#chunks + 1] = { "  draft", "RiftTag" }
-    end
-    vim.list_extend(chunks, { { "  " .. p.author, "RiftDim" }, { "  " .. p.head_ref .. " → " .. p.base_ref, "RiftDim" } })
-    local preview = { "# " .. p.title, "", ("#%d by %s · `%s` → `%s`"):format(p.number, p.author, p.head_ref, p.base_ref), "" }
-    vim.list_extend(preview, vim.split(p.body:gsub("\r", ""), "\n", { plain = true }))
-    items[#items + 1] = { chunks = chunks, preview_lines = preview, preview_title = "#" .. p.number, number = p.number }
+    items[#items + 1] = pr_item(p, not view.mine)
   end
-  require("rift.picker").select(items, { title = "Pull requests · " .. repo.slug }, function(item)
-    M.open(item.number, { adapter = home })
+  local picker = require("rift.picker")
+  local snacks = picker.uses_snacks()
+  if #items == 0 then
+    items[1] = {
+      chunks = { { "  " .. view.empty, "RiftDim" }, { snacks and "  · Tab for the other views" or "", "RiftKey" } },
+      preview_lines = { "# " .. view.name, "", view.empty .. "." },
+      empty = true,
+    }
+  elseif total > #list then
+    items[#items + 1] = {
+      chunks = { { ("  ⋯ %d more · newest %d shown"):format(total - #list, #list), "RiftDim" } },
+      preview_lines = { "# " .. view.name, "", ("GitHub has %d; rift shows the %d updated most recently (`pr.limit`)."):format(total, #list) },
+      more = true,
+    }
+  end
+  local hint = "Tab next view · S-Tab previous · type to filter"
+  for _, it in ipairs(items) do
+    vim.list_extend(it.preview_lines, { "", "---", hint })
+  end
+  local others = {}
+  for i, v in ipairs(M.views) do
+    if i ~= index then
+      others[#others + 1] = { chunks = { { "→ ", "RiftKey" }, { v.name, "RiftFile" } }, view = i }
+    end
+  end
+  picker.select(items, {
+    title = tabs_title(repo, index),
+    keys = {
+      { lhs = "<Tab>", desc = "next view", run = function()
+        go(index + 1)
+      end },
+      { lhs = "<S-Tab>", desc = "previous view", run = function()
+        go(index - 1)
+      end },
+    },
+    fallback_items = others,
+  }, function(item)
+    if item.view then
+      return go(item.view)
+    elseif item.empty then
+      return snacks and go(index + 1) or nil
+    elseif item.number then
+      M.open(item.number, { adapter = home })
+    end
   end)
 end
 
