@@ -1,0 +1,42 @@
+*rift.txt*  A diff viewer for git and jj
+
+==============================================================================
+CONTENTS                                                         *rift*
+
+rift compares any two points in a git or jj repo in one tab: a file panel,
+the old side and your side, using Neovim's diff mode.
+
+COMMANDS                                                    *rift-commands*
+
+:Rift [rev]          Working copy changes, or {rev} → working copy.
+:Rift A..B           A → B, directly.
+:Rift A...B          From the merge base of A and B → B. An omitted side is
+                     the working copy.
+:RiftPick            Pick what to compare.
+:RiftHistory [path]  History of a file (default: the current buffer).
+:RiftClose           Close the rift tab.
+
+LUA                                                              *rift-lua*
+
+require("rift").setup({opts})       See the README for every option.
+require("rift").open("main...")     Same as :Rift main...
+require("rift").pick()              Same as :RiftPick
+require("rift").history(path)       Same as :RiftHistory
+require("rift").close()
+require("rift").toggle()
+require("rift").action(name)        Run a named action in the current view.
+
+ACTIONS                                                      *rift-actions*
+
+select collapse collapse_all expand_all next_file prev_file next_commit
+prev_commit back pick toggle_merge_base toggle_tree history open_commit
+refresh goto_file copy_path focus_panel toggle_panel close help
+
+Map them in `keymaps.panel` and `keymaps.diff`, or set a key to false.
+
+HIGHLIGHTS                                                *rift-highlights*
+
+All groups start with `Rift` and link to standard groups (Added, Removed,
+Changed, Directory, Comment, …), so colorschemes work without changes.
+
+ vim:tw=78:ts=8:ft=help:norl:
