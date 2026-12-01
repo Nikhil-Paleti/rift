@@ -168,7 +168,7 @@ query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number title url isDraft state body
+      number title url isDraft state body createdAt
       author { login }
       baseRefName headRefName baseRefOid headRefOid
       reviewDecision
@@ -179,6 +179,12 @@ query($owner: String!, $name: String!, $number: Int!) {
             nodes { id databaseId body createdAt author { login } }
           }
         }
+      }
+      comments(last: 100) {
+        nodes { id databaseId body createdAt author { login } }
+      }
+      reviews(last: 100) {
+        nodes { id state body submittedAt author { login } comments { totalCount } }
       }
     }
   }
@@ -217,9 +223,37 @@ function M.pr(root, repo, number)
       comments = comments,
     }
   end
+  -- The conversation: comments on the PR itself, and reviews (their summary
+  -- and verdict; the code comments they hold are the threads above).
+  local comments = {}
+  for _, c in ipairs(p.comments and p.comments.nodes or {}) do
+    comments[#comments + 1] = {
+      id = c.id,
+      db = c.databaseId,
+      body = c.body or "",
+      author = c.author and c.author.login or "ghost",
+      created = c.createdAt,
+    }
+  end
+  local reviews = {}
+  for _, r in ipairs(p.reviews and p.reviews.nodes or {}) do
+    if r.state ~= "PENDING" then
+      reviews[#reviews + 1] = {
+        id = r.id,
+        state = r.state,
+        body = r.body or "",
+        author = r.author and r.author.login or "ghost",
+        created = r.submittedAt,
+        count = r.comments and r.comments.totalCount or 0,
+      }
+    end
+  end
   return {
     number = p.number,
     title = p.title or "",
+    created = p.createdAt,
+    comments = comments,
+    reviews = reviews,
     url = p.url,
     draft = p.isDraft == true,
     state = p.state,
@@ -257,6 +291,11 @@ end
 --- Reply to a thread (by its first comment's database id).
 function M.reply(root, repo, number, comment_db, text)
   return M.api(root, repo, { "--method", "POST", ("repos/%s/pulls/%d/comments/%d/replies"):format(repo.slug, number, comment_db) }, { body = text })
+end
+
+--- A comment on the PR itself (its conversation, not a line of code).
+function M.comment(root, repo, number, text)
+  return M.api(root, repo, { "--method", "POST", ("repos/%s/issues/%d/comments"):format(repo.slug, number) }, { body = text })
 end
 
 local RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }"

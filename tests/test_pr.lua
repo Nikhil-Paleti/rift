@@ -17,6 +17,7 @@ case "$*" in
     if [ -f "$d/review-fail" ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
     echo '{"id": 1}' ;;
   *"/replies"*) echo '{"id": 2}' ;;
+  *"/issues/"*"/comments"*) echo '{"id": 3}' ;;
   *"pulls?state=open"*) cat "$d/list.json" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -80,7 +81,16 @@ local function write_pr(d, dir, opts)
           baseRefOid = H.sh(dir, "git rev-parse main"),
           headRefOid = opts.head or H.sh(dir, "git rev-parse feature"),
           reviewDecision = "REVIEW_REQUIRED",
+          createdAt = "2026-11-28T09:00:00Z",
           reviewThreads = { nodes = threads },
+          comments = { nodes = opts.comments or {
+            { id = "IC1", databaseId = 201, author = { login = "bob" }, body = "Looks close.\nCan we ship it Friday?", createdAt = "2026-11-29T10:00:00Z" },
+          } },
+          reviews = { nodes = opts.reviews or {
+            { id = "R1", state = "APPROVED", body = "LGTM once the test passes", submittedAt = "2026-11-30T09:00:00Z", author = { login = "carol" }, comments = { totalCount = 1 } },
+            { id = "R2", state = "COMMENTED", body = "", submittedAt = "2026-11-29T12:00:00Z", author = { login = "dave" }, comments = { totalCount = 2 } },
+            { id = "R3", state = "PENDING", body = "draft", submittedAt = vim.NIL, author = { login = "nikhil" }, comments = { totalCount = 0 } },
+          } },
         },
       },
     },
@@ -415,6 +425,82 @@ return {
     end,
   },
   {
+    "C shows the PR's conversation: description, comments and review summaries",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      H.contains(H.panel_lines(v), "2 in conversation")
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("C")
+      local pr = require("rift.pr")
+      local c = pr.conversation
+      assert(c, "no conversation window")
+      H.eq(c.win, api.nvim_get_current_win())
+      local text = table.concat(api.nvim_buf_get_lines(c.buf, 0, -1, false), "\n")
+      H.contains(text, "#7 Make run return 2")
+      H.contains(text, "alice opened the PR")
+      H.contains(text, "Fixes the count.")
+      H.contains(text, "bob commented")
+      H.contains(text, "Can we ship it Friday?")
+      H.contains(text, "carol approved · 1 code comment")
+      H.contains(text, "LGTM once the test passes")
+      H.not_contains(text, "dave", "a review that is only code comments stays inline")
+      H.not_contains(text, "draft", "your unsubmitted review isn't shown")
+      -- Oldest first after the description: bob, then carol.
+      assert(text:find("bob commented", 1, true) < text:find("carol approved", 1, true), "out of order")
+      H.keys("]]") -- the description
+      H.keys("]]")
+      H.eq("bob commented", api.nvim_get_current_line():match("bob commented"))
+      H.keys("q")
+      H.eq(nil, pr.conversation)
+      -- C works from the diff windows too.
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      H.keys("C")
+      assert(pr.conversation, "C in the diff opens the conversation")
+      H.keys("q")
+      reset_gh()
+    end,
+  },
+  {
+    "c in the conversation comments on the PR itself; r quotes the comment under the cursor",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      local pr = require("rift.pr")
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("C")
+      H.keys("c")
+      write_and_send("Rebased on main, ready for another look")
+      local log = calls(d)
+      H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/issues/7/comments --input -")
+      H.contains(log, '{"body":"Rebased on main, ready for another look"}')
+      H.not_contains(log, "/reviews", "a PR comment is not a review")
+      H.contains(H.notes, "commented on #7")
+      H.settle()
+      assert(pr.conversation, "the conversation comes back after sending")
+      -- r on bob's comment starts a reply that quotes it.
+      H.keys("gg")
+      H.keys("]]")
+      H.keys("]]")
+      H.keys("r")
+      local cm = pr.composer
+      assert(cm, "no comment editor")
+      local draft = table.concat(api.nvim_buf_get_lines(cm.buf, 0, -1, false), "\n")
+      H.contains(draft, "> Looks close.\n> Can we ship it Friday?")
+      vim.cmd("stopinsert")
+      H.eq(api.nvim_buf_line_count(cm.buf), api.nvim_win_get_cursor(cm.win)[1], "the cursor waits under the quote")
+      api.nvim_buf_set_lines(cm.buf, -2, -1, false, { "Yes, Friday works." })
+      api.nvim_set_current_win(cm.win)
+      H.keys("<C-s>")
+      log = calls(d)
+      H.contains(log, "> Looks close.\\n> Can we ship it Friday?\\n\\nYes, Friday works.")
+      reset_gh()
+    end,
+  },
+  {
     "1 leaves the PR for your status; the help lists the review keys",
     function()
       local dir, d = H.git_repo(), gh_dir()
@@ -425,6 +511,7 @@ return {
       H.contains(lines, "]t")
       H.contains(lines, "comment on the line (or selection); sent with the review")
       H.contains(lines, "resolve / reopen the thread on this line")
+      H.contains(lines, "the PR's conversation: description, comments and reviews")
       api.nvim_set_current_win(v.wins.panel)
       H.keys("1")
       H.eq("status", v.mode)

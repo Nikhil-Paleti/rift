@@ -196,10 +196,18 @@ In the diff windows:
   R       resolve the thread, or reopen it
   ]t [t   next / previous open thread, across files
   S       submit the review: approve, request changes or comment
+  C       the PR's conversation (see below)
 
-In the panel: ]t [t, S, gx (open in the browser), R (fetch new commits and
-comments). Comments stay pending until S sends them with the review. Keys
-live in `keymaps.pr` and `keymaps.pr_diff`.
+In the panel: ]t [t, S, C, gx (open in the browser), R (fetch new commits
+and comments). Code comments stay pending until S sends them with the
+review.
+
+C opens the conversation: the description, comments on the PR itself and
+review summaries, oldest first. There c comments on the PR, r replies
+quoting the comment under the cursor, ]] [[ move between comments, S
+submits a review, R fetches new comments and q closes.
+
+Keys live in `keymaps.pr`, `keymaps.pr_diff` and `keymaps.pr_conversation`.
 
 HIGHLIGHTS                                                *rift-highlights*
 

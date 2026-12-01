@@ -269,9 +269,22 @@ In the diff windows of a PR:
 | `R` | resolve the thread (again to reopen it) |
 | `]t` `[t` | next / previous open thread, across files |
 | `S` | submit the review: approve, request changes or comment |
+| `C` | the PR's conversation (below) |
 
-In the panel: `]t` `[t`, `S`, `gx` (open the PR in the browser) and `R`
+In the panel: `]t` `[t`, `S`, `C`, `gx` (open the PR in the browser) and `R`
 (fetch new commits and comments). `?` lists them all.
+
+`C` opens the PR's conversation: the description, comments on the PR itself
+and review summaries (approved, changes requested), oldest first. There:
+
+| Key | Does |
+| --- | --- |
+| `c` | comment on the PR |
+| `r` | reply, quoting the comment under the cursor |
+| `]]` `[[` | next / previous comment |
+| `S` | submit a review |
+| `R` | fetch new comments |
+| `q` | close |
 
 New comments stay pending until you submit, and go with the review in one go.
 GitHub only takes comments on changed lines and the 3 lines around them.
@@ -306,6 +319,7 @@ require("rift").setup({
     diff = { ["<Tab>"] = "next_file" --[[ … ]] },
     pr = { ["]t"] = "next_thread", S = "submit", gx = "browse" --[[ … ]] },
     pr_diff = { ["n c"] = "comment", ["x c"] = "comment", ["n R"] = "resolve" --[[ … ]] },
+    pr_conversation = { c = "comment", r = "reply", q = "close" --[[ … ]] },
   },
 })
 ```

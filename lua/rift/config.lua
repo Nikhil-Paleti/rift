@@ -213,6 +213,7 @@ M.defaults = {
       ["]t"] = "next_thread",
       ["[t"] = "prev_thread",
       ["S"] = "submit",
+      ["C"] = "conversation",
       ["gx"] = "browse",
     },
     -- The diff windows of a PR: "<mode> <lhs>", x = visual. ]c and [c stay
@@ -225,6 +226,19 @@ M.defaults = {
       ["n ]t"] = "next_thread",
       ["n [t"] = "prev_thread",
       ["n S"] = "submit",
+      ["n C"] = "conversation",
+    },
+    -- In a PR's conversation window (C): the description, comments on the PR
+    -- itself and review summaries.
+    pr_conversation = {
+      ["c"] = "comment",
+      ["r"] = "reply", -- a new comment quoting the one under the cursor
+      ["]]"] = "next",
+      ["[["] = "prev",
+      ["S"] = "submit",
+      ["R"] = "refresh",
+      ["gx"] = "browse",
+      ["q"] = "close",
     },
     -- Only on read-only revision buffers (never on your real files).
     scratch = {
