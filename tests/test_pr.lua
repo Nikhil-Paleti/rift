@@ -492,11 +492,10 @@ return {
       H.keys("C")
       H.keys("c")
       write_and_send("Rebased on main, ready for another look")
-      local log = calls(d)
+      local body, log = sent(d, "commented on #7")
       H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/issues/7/comments --input -")
-      H.contains(log, '{"body":"Rebased on main, ready for another look"}')
+      H.eq("Rebased on main, ready for another look", body.body)
       H.not_contains(log, "/reviews", "a PR comment is not a review")
-      H.contains(H.notes, "commented on #7")
       H.settle()
       assert(pr.conversation, "the conversation comes back after sending")
       -- r on bob's comment starts a reply that quotes it.
@@ -512,9 +511,12 @@ return {
       H.eq(api.nvim_buf_line_count(cm.buf), api.nvim_win_get_cursor(cm.win)[1], "the cursor waits under the quote")
       api.nvim_buf_set_lines(cm.buf, -2, -1, false, { "Yes, Friday works." })
       api.nvim_set_current_win(cm.win)
+      for k in pairs(H.notes) do
+        H.notes[k] = nil
+      end
       H.keys("<C-s>")
-      log = calls(d)
-      H.contains(log, "> Looks close.\\n> Can we ship it Friday?\\n\\nYes, Friday works.")
+      body = sent(d, "commented on #7")
+      H.eq("> Looks close.\n> Can we ship it Friday?\n\nYes, Friday works.", body.body)
       reset_gh()
     end,
   },
