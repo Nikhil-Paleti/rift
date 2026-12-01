@@ -7,7 +7,7 @@ local FAKE_GH = [[#!/bin/sh
 d="$RIFT_GH_DIR"
 printf 'CALL %s\n' "$*" >> "$d/log"
 case "$*" in
-  *--input*) cat >> "$d/log"; printf '\n' >> "$d/log" ;;
+  *--input*) body=$(cat); printf '%s\n' "$body" >> "$d/log"; printf '%s' "$body" > "$d/input.json" ;;
 esac
 case "$*" in
   "repo view"*) cat "$d/repo.json" ;;
@@ -99,6 +99,24 @@ end
 
 local function calls(d)
   return H.read(d, "log")
+end
+
+--- Wait for rift's note `note` (the request finished), then the JSON body of
+--- the last gh call that sent one.
+local function sent(d, note)
+  local ok = vim.wait(10000, function()
+    for _, n in ipairs(H.notes) do
+      if n:find(note, 1, true) then
+        return true
+      end
+    end
+  end, 10)
+  local log = calls(d)
+  assert(ok, ("no %q note\nnotes: %s\ngh log:\n%s"):format(note, table.concat(H.notes, " | "), log))
+  local raw = vim.fn.filereadable(d .. "/input.json") == 1 and H.read(d, "input.json") or ""
+  local okj, body = pcall(vim.json.decode, raw)
+  assert(okj, ("gh got no JSON body (%q)\ngh log:\n%s"):format(raw, log))
+  return body, log
 end
 
 local function open_pr(dir, d, n)
@@ -272,9 +290,8 @@ return {
       end)
       H.eq(3, #seen, "comment, approve and request changes on someone else's PR")
       write_and_send("Please use a constant")
-      local log = calls(d)
+      local body, log = sent(d, "review submitted")
       H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/pulls/7/reviews --input -")
-      local body = vim.json.decode(log:match('\n({"[^\n]*"event"[^\n]*})'))
       H.eq("REQUEST_CHANGES", body.event)
       H.eq("Please use a constant", body.body)
       H.eq(H.sh(dir, "git rev-parse feature"), body.commit_id)
@@ -360,7 +377,8 @@ return {
       api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
       H.keys("r")
       write_and_send("Because the spec says 2")
-      local log = calls(d)
+      local body, log = sent(d, "replied")
+      H.eq("Because the spec says 2", body.body)
       H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/pulls/7/comments/101/replies --input -")
       H.contains(log, '{"body":"Because the spec says 2"}')
       -- GitHub now has T1 resolved: the redraw shows it folded.
