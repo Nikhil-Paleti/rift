@@ -32,9 +32,20 @@ local function marker(l, n)
   return c, vim.trim(l:sub(n + 2))
 end
 
+--- A short name for a jj section label. Older jj writes "Contents of side #2";
+--- newer jj names the commit: `ptmuyvqs a0ac0412 "f1" (rebased revision)`, which
+--- becomes `ptmuyvqs "f1"`.
 local function side_name(label)
   local n = label:match("side #(%d+)")
-  return n and ("side #" .. n) or label
+  if n then
+    return "side #" .. n
+  end
+  label = label:gsub("^diff from:%s*", ""):gsub("^to:%s*", "")
+  local change, desc = label:match('^(%w+) %x+ (".*") %(.*%)$')
+  if not change then
+    change, desc = label:match('^(%w+) %x+ (".*")$')
+  end
+  return change and (change .. " " .. desc) or label
 end
 
 --- The conflicts in `lines`:
@@ -73,7 +84,11 @@ function M.parse(lines)
           if m == "%" then
             section("diff", side_name(label))
           elseif m == "\\" then
-            -- jj's second header line of a diff section ("to: ...")
+            -- jj's second header line of a diff section ("to: ..."): the side the diff
+            -- produces, so it names the section.
+            if cur and cur.kind == "diff" and label ~= "" then
+              cur.label = side_name(label)
+            end
           elseif m == "+" then
             section("side", side_name(label))
           elseif m == "-" then
@@ -183,7 +198,7 @@ local function labels(a, cs, st)
   if a.kind == "jj" then
     local s1 = c and c.sides[1].label or "side #1"
     local s2 = c and c.sides[2] and c.sides[2].label or "side #2"
-    return s1, s2
+    return short_label(s1, 40), short_label(s2, 40)
   end
   local ours = c and c.sides[1].label or "HEAD"
   local theirs = c and c.sides[2] and c.sides[2].label or "theirs"

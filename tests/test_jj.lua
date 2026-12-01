@@ -68,7 +68,7 @@ return {
       H.eq({ "A src/new.lua" }, H.paths(v))
       H.contains(vim.wo[v.wins.right].winbar, "read-only")
       H.reset()
-      v = H.open(dir, 'description("f1")')
+      v = H.open(dir, 'description(substring:"f1")')
       H.eq({ "A notes.txt", "A src/new.lua", "M src/util.lua", "R docs/manual.md <- docs/guide.md" }, H.paths(v))
     end,
   },

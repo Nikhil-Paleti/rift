@@ -52,6 +52,20 @@ local cases = {
       H.eq({ "s1" }, cs[1].sides[1].lines)
       H.eq({ "s2" }, cs[1].sides[2].lines)
       H.eq({ "b" }, cs[1].base)
+      -- Newer jj names the commits instead of "side #N"; the diff's "to:" line names it.
+      cs = conflict.parse({
+        "<<<<<<< conflict 1 of 1",
+        '%%%%%%% diff from: qtpltswp 9823776e "init" (parents of rebased revision)',
+        '\\\\\\\\\\\\\\        to: mrtutmsk 2a4cec13 "main-3" (rebase destination)',
+        "-return 1",
+        "+return 3",
+        '+++++++ ptmuyvqs a0ac0412 "f1" (rebased revision)',
+        "return 2",
+        ">>>>>>> conflict 1 of 1 ends",
+      })
+      H.eq({ 'mrtutmsk "main-3"', 'ptmuyvqs "f1"' }, { cs[1].sides[1].label, cs[1].sides[2].label })
+      H.eq({ "return 3" }, cs[1].sides[1].lines)
+      H.eq({ "return 2" }, cs[1].sides[2].lines)
       -- Longer markers, and lines that only look like markers inside them.
       cs = conflict.parse({ "<<<<<<<<<<< x", "======= not a marker", "===========", "y", ">>>>>>>>>>> z", "<<<<<<< unclosed" })
       H.eq(1, #cs)
@@ -211,8 +225,11 @@ local cases = {
       local v = H.status(dir)
       H.contains(H.panel_lines(v), "@ has conflicts")
       H.contains(H.panel_lines(v), "Conflicts 1")
-      H.contains(vim.wo[v.wins.left].winbar, "side #1")
-      H.contains(vim.wo[v.wins.theirs].winbar, "side #2")
+      -- jj before 0.3x labels the sides "side #N"; newer jj names the commits.
+      local left, theirs = vim.wo[v.wins.left].winbar, vim.wo[v.wins.theirs].winbar
+      H.contains(left, left:find("side #1", 1, true) and "side #1" or '"main-3"')
+      -- (the feature commit whose rebase conflicted: a change id and its description)
+      H.contains(theirs, theirs:find("side #2", 1, true) and "side #2" or ' "f')
       H.contains(H.buf_text(v.wins.left), "return 3")
       H.contains(H.buf_text(v.wins.theirs), "return 2")
       in_result(v)
