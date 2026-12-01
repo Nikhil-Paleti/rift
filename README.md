@@ -8,6 +8,11 @@ history) opens in the same screen: a file panel, the old side, and your side.
 - Branch compares start from the merge base, so you see only your changes. `m` flips it.
 - `]r` / `[r` step through a range one commit at a time. `]c` / `[c` stay hunk jumps.
 - The working-copy side is your real buffer: edit, `:w`, and the panel refreshes.
+- Built for monorepos: logs, file history, pickers and commit stepping only look at
+  your branch since its merge base with trunk (`trunk()..@` in jj). `W` widens.
+- A commit graph (`:RiftLog`) from the merge base up: the cursor previews a commit,
+  `<CR>` opens its diff, and `e` edits it (jj: `jj edit`; git: an interactive
+  rebase that stops there, with `C` to finish and `A` to abort).
 - Everything runs async through `vim.system`, so big repos never block the editor.
 - Colors come from your colorscheme (`Added`, `Removed`, `Diff*`, `Directory`, …).
 
@@ -17,13 +22,14 @@ lazy.nvim:
 
 ```lua
 {
-  "Nikhil-Paleti/rift.nvim",
-  cmd = { "Rift", "RiftPick", "RiftHistory", "RiftClose" },
+  "Nikhil-Paleti/rift",
+  cmd = { "Rift", "RiftPick", "RiftHistory", "RiftLog", "RiftClose" },
   opts = {},
   keys = {
     { "<leader>gd", "<cmd>Rift<cr>", desc = "Diff working copy" },
     { "<leader>gD", "<cmd>RiftPick<cr>", desc = "Diff: pick what to compare" },
     { "<leader>gh", "<cmd>RiftHistory<cr>", desc = "File history" },
+    { "<leader>gl", "<cmd>RiftLog<cr>", desc = "Commit graph of this branch" },
   },
 }
 ```
@@ -42,7 +48,8 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:Rift HEAD~3..HEAD` | two points, directly |
 | `:Rift trunk()..@` | any jj revset or git revision |
 | `:RiftPick` | the picker (presets, branches, commits, ranges) |
-| `:RiftHistory [path]` | a file's history (default: current buffer) |
+| `:RiftHistory [path]` | a file's history on this branch (default: current buffer) |
+| `:RiftLog [revs]` | the commit graph of this branch, or of a revset / range |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -61,7 +68,8 @@ In the panel (`?` shows them all):
 | `m` | merge base ⇄ direct diff |
 | `]r` `[r` | step to newer / older commit |
 | `<BS>` | back to the whole range (or out of history) |
-| `H` | history of this file |
+| `H` | history of this file (this branch; `W` for all of it) |
+| `L` | the commit graph |
 | `O` | open the whole commit (from history) |
 | `zM` `zR` | fold / unfold all |
 | `i` | tree or flat list |
@@ -69,6 +77,21 @@ In the panel (`?` shows them all):
 | `y` | copy path |
 | `R` | refresh |
 | `q` | close |
+
+In the commit graph (`:RiftLog`, `?` shows them all):
+
+| Key | Does |
+| --- | --- |
+| `<CR>` `o` | open the commit's diff (or the file under the cursor in the preview) |
+| `e` | edit this commit |
+| `C` `A` | finish / abort the edit |
+| `n` | jj: new change on top of this one |
+| `u` | jj: undo the last operation |
+| `J` `K` | next / previous commit |
+| `W` | this branch ⇄ all history |
+| `/` | show a revset or range instead |
+| `.` | menu of actions |
+| `y` | copy the commit id |
 
 In the diff windows: `<Tab>`, `<S-Tab>`, `]r`, `[r`, `<leader>e` (focus panel),
 `<leader>b` (show / hide panel), `<leader>p` (pick), `g?` (help). Your own
@@ -86,7 +109,9 @@ require("rift").setup({
   focus = "panel",       -- where the cursor goes after opening a file: "panel" | "diff"
   panel = { position = "left", width = 38, tree = true, compact_dirs = true },
   git = { untracked = true },
-  log_limit = 300,
+  scope = "branch",      -- "branch" (since the merge base with trunk) | "all"
+  scope_fallback = 50,   -- commits shown when there's no trunk to scope to
+  log_limit = 300,       -- used when widened to all history
   history_limit = 500,
   max_file_size = 4 * 1024 * 1024,
   keymaps = {
@@ -111,5 +136,5 @@ The tests build real temporary git and jj repos and drive rift headlessly.
 ## Roadmap
 
 Replacing lazygit: a status view with hunk and line staging (squash / split in
-jj), commit and describe, a log graph with actions, branches and remotes,
-stash and the jj op log, reordering, and conflict resolution. See the design page.
+jj), commit and describe, more graph actions and reordering, branches and
+remotes, stash and the jj op log, and conflict resolution.
