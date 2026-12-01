@@ -195,6 +195,7 @@ In the diff panel (`?` shows them all):
 | `gf` | edit the file in your previous tab |
 | `y` | copy path |
 | `R` | refresh |
+| `<leader>b` | hide the panel (the same key in the diff shows it again) |
 | `q` | close |
 
 In the commit graph (`:RiftLog`, `?` shows them all):
