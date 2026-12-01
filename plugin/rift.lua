@@ -35,6 +35,14 @@ end, {
   end,
 })
 
+vim.api.nvim_create_user_command("RiftBranches", function()
+  rift().branches()
+end, { desc = "rift: branches and remotes (push, fetch, pull)" })
+
+vim.api.nvim_create_user_command("RiftStash", function()
+  rift().stash()
+end, { desc = "rift: stashes (git) or the operation log (jj)" })
+
 vim.api.nvim_create_user_command("RiftClose", function()
   rift().close()
 end, { desc = "rift: close the rift tab" })

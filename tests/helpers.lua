@@ -185,6 +185,12 @@ function H.reset()
       l:close()
     end)
   end
+  for _, s in ipairs(require("rift.screen").all()) do
+    pcall(function()
+      s:close()
+    end)
+  end
+  require("rift.output").entries = {}
   require("rift.ops").edits = {}
   H.settle()
   vim.cmd("silent! tabonly!")
@@ -264,6 +270,66 @@ function H.answer(yes, fn)
     error(err, 2)
   end
   return asked
+end
+
+--- Answer vim.ui.input prompts with `answer` (nil cancels) in `fn`.
+function H.input(answer, fn)
+  local real = vim.ui.input
+  local asked = {}
+  vim.ui.input = function(opts, cb)
+    asked[#asked + 1] = opts.prompt
+    cb(answer)
+  end
+  local ok, err = pcall(fn)
+  vim.ui.input = real
+  if not ok then
+    error(err, 2)
+  end
+  return asked
+end
+
+--- Open the branches view (3) or the stash / op log (4) in `dir`.
+function H.screen(dir, kind)
+  vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  vim.cmd(kind == "shelf" and "RiftStash" or "RiftBranches")
+  H.settle()
+  local s = require("rift.screen").get()
+  assert(s and s.kind == (kind or "branches"), "rift " .. (kind or "branches") .. " did not open")
+  return s
+end
+
+function H.screen_lines(s)
+  return vim.api.nvim_buf_get_lines(s.buf, 0, -1, false)
+end
+
+function H.side_lines(s)
+  return vim.api.nvim_buf_get_lines(s.sbuf, 0, -1, false)
+end
+
+--- Put the cursor on the screen row whose text contains `text`.
+function H.screen_goto(s, text)
+  vim.api.nvim_set_current_win(s.win)
+  for lnum, line in ipairs(H.screen_lines(s)) do
+    if s.line_map[lnum] and line:find(text, 1, true) then
+      vim.api.nvim_win_set_cursor(s.win, { lnum, 0 })
+      s:on_cursor()
+      H.settle()
+      return lnum
+    end
+  end
+  error("no row with " .. text .. "\n" .. table.concat(H.screen_lines(s), "\n"))
+end
+
+--- A bare repo to push to, set as `origin` of `dir`.
+function H.bare_remote(dir, jj)
+  local bare = H.tmpdir("remote") .. "/r.git"
+  H.sh(vim.fs.dirname(bare), "git init -q --bare r.git")
+  if jj then
+    H.sh(dir, "jj git remote add origin " .. bare .. " 2>/dev/null")
+  else
+    H.sh(dir, "git remote set-url origin " .. bare)
+  end
+  return bare
 end
 
 -- Assertions ----------------------------------------------------------------------

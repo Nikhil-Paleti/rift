@@ -317,14 +317,8 @@ end
 
 -- Panel -------------------------------------------------------------------------
 
-local function tabs(b, on)
-  local items = { { "1", "status" }, { "2", "log" } }
-  local line = { { " " } }
-  for _, it in ipairs(items) do
-    local active = it[2] == on
-    vim.list_extend(line, { { it[1], active and "RiftKey" or "RiftDim" }, { " " .. it[2] .. "  ", active and "RiftStrong" or "RiftDim" } })
-  end
-  b:add(line)
+local function tabs(b, on, a)
+  require("rift.screen").tabs(b, on, a)
 end
 M.tabs = tabs
 
@@ -353,7 +347,7 @@ function M.render_panel(b, view)
   local a = view.adapter
   local info = view.status_info
   b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. a.name, "RiftDim" } })
-  tabs(b, "status")
+  tabs(b, "status", a)
   b:blank()
   if view.error then
     b:add({ { " " }, { view.error, "DiagnosticError" } })
@@ -423,7 +417,8 @@ function M.render_panel(b, view)
     end
   end
   if a.kind == "git" and #info.stashes > 0 then
-    b:add({ { " " }, { "▸", "RiftChevron" }, { " " }, { "Stashes", "RiftHelpSection" }, { " " .. #info.stashes, "RiftDim" } }, { kind = "section", name = "stashes" })
+    b:blank()
+    b:add({ { " " }, { "▸", "RiftChevron" }, { " " }, { "Stashes", "RiftHelpSection" }, { " " .. #info.stashes, "RiftDim" }, { "  4 lists them", "RiftDim" } }, { kind = "section", name = "stashes" })
   end
   if total == 0 then
     b:blank()
@@ -1089,14 +1084,20 @@ M.actions = {
   },
   finish = { "finish the edit", function(view) ops.finish(view.adapter) end },
   abort = { "abort the edit", function(view) ops.abort(view.adapter) end },
-  log = { "commit graph", function(view) require("rift.log").open({ adapter = view.adapter }) end },
+  log = { "commit graph", function(view) require("rift.screen").go("log", view.adapter) end },
+  branches = { "branches and remotes", function(view) require("rift.screen").go("branches", view.adapter) end },
+  shelf = { "stash (git) · op log (jj)", function(view) require("rift.screen").go("shelf", view.adapter) end },
+  push = { "push menu (with fetch and pull)", function(view) require("rift.remote").push_menu(view.adapter) end },
+  fetch = { "fetch and pull menu", function(view) require("rift.remote").fetch_menu(view.adapter) end },
+  stash = { "stash your changes (git)", function(view) require("rift.shelf").stash(view.adapter) end },
   status = { "status", function(view) M.load(view) end },
 }
 
 M.HELP_GROUPS = {
   { "Changes", { "stage", "unstage", "stage_all", "unstage_all", "move", "discard" } },
-  { "Commits", { "commit", "amend", "describe", "new", "finish", "abort" } },
-  { "View", { "select", "collapse", "next_file", "prev_file", "history", "log", "pick", "refresh", "close", "help" } },
+  { "Commits", { "commit", "amend", "describe", "new", "finish", "abort", "stash" } },
+  { "Remotes", { "push", "fetch" } },
+  { "View", { "select", "collapse", "next_file", "prev_file", "history", "log", "branches", "shelf", "pick", "refresh", "close", "help" } },
 }
 
 local function describe(name)
@@ -1135,7 +1136,7 @@ end
 --- Toggle a section open or closed.
 function M.toggle_section(view, name)
   if name == "stashes" then
-    return util.notify("stash actions are coming with the branches view")
+    return require("rift.screen").go("shelf", view.adapter)
   end
   view.section_collapsed[name] = not view.section_collapsed[name]
   M.compute_order(view)

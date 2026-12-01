@@ -114,6 +114,22 @@ function M.lines(s)
   return out
 end
 
+--- "3 hours ago" -> "3h", the way the design writes ages. Unknown text is kept.
+function M.short_ago(s)
+  if not s or s == "" then
+    return s
+  end
+  local units = { second = "s", minute = "m", hour = "h", day = "d", week = "w", month = "mo", year = "y" }
+  local n, unit = s:match("^(%d+) (%a-)s? ago$")
+  if n and units[unit] then
+    return n .. units[unit]
+  end
+  if s:match("^less than a minute ago") or s == "now" then
+    return "now"
+  end
+  return (s:gsub(" ago$", ""))
+end
+
 --- First line of stderr, for short error messages.
 function M.first_line(s)
   return (s or ""):match("^%s*([^\n]*)") or ""

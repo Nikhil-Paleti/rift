@@ -147,13 +147,20 @@ function View:install_panel_keys()
     end
   end
   for lhs, k in pairs(keys) do
+    -- `z` (stash) waits for a second key so zM / zR still work.
+    local prefix = false
+    for other in pairs(keys) do
+      if other ~= lhs and vim.startswith(other, lhs) then
+        prefix = true
+      end
+    end
     vim.keymap.set("n", lhs, function()
       if k.status and self.mode == "status" then
         require("rift.status").run(k.status)
       elseif k.panel then
         require("rift.actions").run(k.panel)
       end
-    end, { buffer = buf, nowait = true, silent = true, desc = "rift: " .. (k.status or k.panel) })
+    end, { buffer = buf, nowait = not prefix, silent = true, desc = "rift: " .. (k.status or k.panel) })
   end
 end
 

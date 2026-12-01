@@ -17,7 +17,14 @@ history) opens in the same screen: a file panel, the old side, and your side.
 - A commit graph (`:RiftLog`) from the merge base up: the cursor previews a commit,
   `<CR>` opens its diff, and `e` edits it (jj: `jj edit`; git: an interactive
   rebase that stops there, with `C` to finish and `A` to abort).
+- A branches view (`3`, or `:RiftBranches`): local and remote branches (jj
+  bookmarks) with how far each is ahead or behind, checkout, new, rename, delete,
+  track, and push / fetch / pull menus whose output lands in a pane beside it.
+- Stashes for git and the operation log for jj (`4`, or `:RiftStash`): apply,
+  pop and drop a stash, or restore the repo to any jj operation.
+- `1` `2` `3` `4` move between status, graph, branches and stash from any of them.
 - Everything runs async through `vim.system`, so big repos never block the editor.
+  Push and fetch run in the background with a spinner.
 - Colors come from your colorscheme (`Added`, `Removed`, `Diff*`, `Directory`, …).
 
 ## Install
@@ -27,13 +34,14 @@ lazy.nvim:
 ```lua
 {
   "Nikhil-Paleti/rift",
-  cmd = { "Rift", "RiftPick", "RiftHistory", "RiftLog", "RiftClose" },
+  cmd = { "Rift", "RiftPick", "RiftHistory", "RiftLog", "RiftBranches", "RiftStash", "RiftClose" },
   opts = {},
   keys = {
     { "<leader>gs", "<cmd>Rift<cr>", desc = "Status" },
     { "<leader>gD", "<cmd>RiftPick<cr>", desc = "Diff: pick what to compare" },
     { "<leader>gh", "<cmd>RiftHistory<cr>", desc = "File history" },
     { "<leader>gl", "<cmd>RiftLog<cr>", desc = "Commit graph of this branch" },
+    { "<leader>gb", "<cmd>RiftBranches<cr>", desc = "Branches, push and fetch" },
   },
 }
 ```
@@ -55,6 +63,8 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:RiftPick` | the picker (presets, branches, commits, ranges) |
 | `:RiftHistory [path]` | a file's history on this branch (default: current buffer) |
 | `:RiftLog [revs]` | the commit graph of this branch, or of a revset / range |
+| `:RiftBranches` | branches (jj: bookmarks) and remotes: push, fetch, pull |
+| `:RiftStash` | stashes (git) or the operation log (jj) |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -77,8 +87,11 @@ In the status view (`:Rift`, `?` shows them all):
 | `d` | reword HEAD | describe `@` |
 | `n` | | new change on top of `@` |
 | `C` `A` | finish / abort an edit started from the graph | |
+| `z` | stash everything, untracked files too | |
+| `P` | push menu (with fetch and pull) | push menu (with fetch) |
+| `F` | fetch and pull menu | fetch |
 | `<CR>` on a section | fold / unfold it | |
-| `1` `2` | status / commit graph | |
+| `1` `2` `3` `4` | status / graph / branches / stash | status / graph / bookmarks / op log |
 
 In its diff windows, select lines and press `s` (stage or squash), `u`
 (unstage), `x` (discard), or in jj `S` (split) and `m` (move). `<leader>s`,
@@ -86,6 +99,34 @@ In its diff windows, select lines and press `s` (stage or squash), `u`
 changed block the whole hunk moves; inside a block of added or removed lines,
 only the lines you selected do. In the commit editor, `:w` or `<C-s>` commits,
 `q` cancels and keeps a draft, and `<C-a>` switches to amend.
+
+In the branches view (`:RiftBranches` or `3`):
+
+| Key | git | jj |
+| --- | --- | --- |
+| `<CR>` | switch to it (a remote branch gets a tracking local one; asks to carry uncommitted changes over when they'd clash) | `jj new` on it |
+| `e` | switch to it | `jj edit` it |
+| `n` | new branch from the one under the cursor, and switch | new bookmark at `@` (`@-` when `@` is empty) |
+| `R` | rename | rename |
+| `D` | delete (asks; asks again if unmerged); on a remote branch, deletes it on the remote | delete (the next push deletes it on the remote) |
+| `t` | set or unset the upstream; on a remote branch, make a local one that tracks it | track / untrack the remote bookmark |
+| `P` | push menu: push, force with lease (asks first), push to a new remote branch, another remote | push menu: push the bookmark (tracking it first when new), every tracked bookmark, or this change as `push-…` |
+| `F` | fetch all remotes, pull rebasing, pull fast-forward only | `jj git fetch --all-remotes` (jj has no pull) |
+| `d` | diff your work against it from the merge base | same |
+| `O` | go to the output pane; `<CR>` there shows a command's full output | same |
+| `W` | show every remote branch (100 per remote otherwise) | same |
+| `u` `y` `<Tab>` | undo, copy the name, fold a section | same |
+
+The right pane shows the selected branch's latest commits and, under them, the
+output log: one line per push, fetch or pull with a spinner while it runs and
+a short result (`updated`, `rejected, fetch first`, `3 refs updated`).
+
+In the stash view (`:RiftStash` or `4`): `<CR>` opens the stash in the diff
+view, `a` applies it, `p` pops it, `D` drops it after asking, `z` stashes your
+changes and `Z` only the staged ones. In jj the same view is the op log: the
+right pane shows what each operation changed, `r` restores the repo to it
+(after asking; later operations stay, so `u` undoes the restore) and `u` undoes
+the last one.
 
 In the diff panel (`?` shows them all):
 
@@ -161,6 +202,9 @@ require("rift").setup({
     panel = { ["<CR>"] = "select", q = "close" --[[ … ]] },
     status = { s = "stage", c = "commit" --[[ … ]] },
     status_diff = { ["x s"] = "stage", ["n <leader>s"] = "stage" --[[ "<mode> <lhs>" ]] },
+    log = { e = "edit", P = "plan" --[[ … ]] },
+    branches = { ["<CR>"] = "checkout", P = "push" --[[ … ]] },
+    shelf = { a = "apply", r = "restore" --[[ … ]] },
     diff = { ["<Tab>"] = "next_file" --[[ … ]] },
   },
 })
@@ -180,5 +224,4 @@ The tests build real temporary git and jj repos and drive rift headlessly.
 
 ## Roadmap
 
-The rest of the lazygit replacement: branches and remotes (push, fetch, pull),
-stash and the jj op log, and conflict resolution.
+The last piece of the lazygit replacement: conflict resolution in three panes.

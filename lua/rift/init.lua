@@ -97,6 +97,22 @@ function M.log(opts)
   return require("rift.log").open(opts)
 end
 
+--- Branches and remotes: checkout, new, rename, delete, track, push, fetch, pull.
+---@param opts? { adapter?: table }
+function M.branches(opts)
+  ensure_setup()
+  local a = detect(opts)
+  return a and require("rift.screen").go("branches", a)
+end
+
+--- Stashes (git) or the operation log (jj).
+---@param opts? { adapter?: table }
+function M.stash(opts)
+  ensure_setup()
+  local a = detect(opts)
+  return a and require("rift.screen").go("shelf", a)
+end
+
 --- History of one file (repo-relative or absolute path; defaults to the current buffer).
 function M.history(path, opts)
   ensure_setup()
@@ -136,7 +152,7 @@ function M.pick(opts)
 end
 
 function M.close()
-  local v = require("rift.view").get() or require("rift.log").get()
+  local v = require("rift.view").get() or require("rift.log").get() or require("rift.screen").get()
   if v then
     v:close()
   end

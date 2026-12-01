@@ -54,7 +54,10 @@ M.actions = {
   bookmark = { "set a bookmark (jj) · new branch (git) here", function(l) l:with(function(c) require("rift.rewrite").bookmark(l.adapter, c) end) end },
   split = { "split this change (jj): edit it, then S in status", function(l) l:with(function(c) require("rift.rewrite").split(l.adapter, c) end) end },
   plan = { "reorder plan: reorder, drop and fold commits at once", function(l) require("rift.plan").open(l) end },
-  status = { "status view", function(l) require("rift").status({ adapter = l.adapter }) end },
+  status = { "status view", function(l) require("rift.screen").go("status", l.adapter) end },
+  branches = { "branches and remotes", function(l) require("rift.screen").go("branches", l.adapter) end },
+  shelf = { "stash (git) · op log (jj)", function(l) require("rift.screen").go("shelf", l.adapter) end },
+  fetch = { "fetch and pull menu", function(l) require("rift.remote").fetch_menu(l.adapter) end },
   menu = { "all actions for this commit", function(l) l:menu() end },
   widen = { "this branch ⇄ all history", function(l) l:widen() end },
   revs = { "show another revset or range", function(l) l:ask_revs() end },
@@ -70,7 +73,7 @@ local HELP_GROUPS = {
   { "Commits", { "open", "edit", "new", "menu", "copy", "next", "prev" } },
   { "Rewriting", { "describe", "squash", "drop", "rebase", "split", "plan", "bookmark" } },
   { "Editing", { "finish", "abort", "undo" } },
-  { "View", { "widen", "revs", "status", "refresh", "close", "help" } },
+  { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "close", "help" } },
 }
 
 function M.run(name)
@@ -433,7 +436,9 @@ function Log:render()
   end
   local a = self.adapter
   local b = panel.builder()
-  b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · log · " .. a.name, "RiftDim" } })
+  b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. a.name, "RiftDim" } })
+  require("rift.screen").tabs(b, "log", a)
+  b:blank()
   self:scope_line(b)
   self:banner(b)
   b:blank()

@@ -21,6 +21,9 @@ COMMANDS                                                    *rift-commands*
                      buffer). `W` widens to all history.
 :RiftLog [revs]      The commit graph of this branch from its merge base with
                      trunk, or of a revset / range. `e` edits a commit.
+:RiftBranches        Branches (jj: bookmarks) and remotes. See |rift-branches|.
+:RiftStash           Stashes (git) or the operation log (jj). See
+                     |rift-stash|.
 :RiftClose           Close the rift tab.
 
 LUA                                                              *rift-lua*
@@ -30,6 +33,8 @@ require("rift").open("main...")     Same as :Rift main...
 require("rift").status()            Same as :Rift
 require("rift").log({revs})         Same as :RiftLog
 require("rift").pick()              Same as :RiftPick
+require("rift").branches()          Same as :RiftBranches
+require("rift").stash()             Same as :RiftStash
 require("rift").history(path)       Same as :RiftHistory
 require("rift").close()
 require("rift").toggle()
@@ -59,7 +64,10 @@ working copy @ and its parent @- (jj). Keys (`?` lists them):
   d   git: reword HEAD                   jj: describe @
   n                                      jj: new change on top of @
   C A finish / abort an edit started from the graph
-  1 2 status / commit graph
+  z   git: stash everything, untracked files too
+  P   push menu (with fetch and pull)
+  F   fetch and pull menu
+  1 2 3 4  status / graph / branches / stash (jj: op log)
 
 In the diff windows, a visual selection with `s`, `u`, `x` (jj: `S`, `m`)
 moves only the hunks it touches; inside a pure addition or deletion only the
@@ -88,6 +96,41 @@ commit; `<CR>` opens its diff. On a commit:
   u   undo (jj: the last operation, or a whole plan · git: the branch's
       last reflog entry, with `git reset --keep`, after asking)
   .   all of these in a menu
+
+BRANCHES                                                    *rift-branches*
+
+:RiftBranches (or `3`) lists Local and Remote branches (jj: Bookmarks and
+remote bookmarks) with their upstream and ↑ahead ↓behind, newest first. The
+right pane shows the selected branch's latest commits and the output log.
+
+  <CR>  git: switch to it (asks to carry clashing changes over with a stash)
+        jj: start a new change on it
+  e     jj: edit it
+  n     git: new branch from it · jj: new bookmark at @ (@- when @ is empty)
+  R     rename
+  D     delete, after asking (git asks again when it isn't merged; on a
+        remote branch it runs git push --delete)
+  t     git: set / unset the upstream · jj: track / untrack
+  P     push: to the upstream, force with lease (asks), to a new remote
+        branch · jj: jj git push, tracking a new bookmark first
+  F     fetch all remotes; git also pulls (rebase or fast-forward only)
+  d     diff your work against it
+  O     the output pane; <CR> there shows a command's full output
+  W     every remote branch (100 per remote otherwise)
+
+Pushes and fetches run in the background with GIT_TERMINAL_PROMPT=0, so
+they fail instead of waiting for a password: set up a credential helper or
+ssh-agent.
+
+STASH                                                          *rift-stash*
+
+:RiftStash (or `4`). git: the stash list with the selected stash's diff.
+<CR> opens it in the diff view, `a` applies, `p` pops, `D` drops (asks),
+`z` stashes everything, `Z` only what's staged.
+
+jj needs no stash, so view 4 is the operation log: the pane shows what each
+operation changed, `r` restores the repo to one (asks; `u` undoes it) and
+`u` undoes the last operation.
 
 HIGHLIGHTS                                                *rift-highlights*
 

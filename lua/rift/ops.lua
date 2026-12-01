@@ -32,6 +32,9 @@ function M.refresh_all()
   for _, l in ipairs(require("rift.log").all()) do
     l:refresh({ focus_head = true })
   end
+  for _, s in ipairs(require("rift.screen").all()) do
+    s:refresh()
+  end
 end
 
 local function fail(what, res)

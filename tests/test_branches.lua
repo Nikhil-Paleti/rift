@@ -1,0 +1,305 @@
+local H = require("tests.helpers")
+local api = vim.api
+
+local function git(dir, cmd)
+  return H.sh(dir, "git " .. cmd)
+end
+
+local function jj(dir, cmd)
+  return H.sh(dir, "jj --no-pager --color=never " .. cmd .. " 2>/dev/null")
+end
+
+--- Open the push / fetch menu with `key`, then press `choice` in it.
+local function menu(key, choice)
+  H.keys(key)
+  local m = require("rift.screen").current_menu
+  assert(m and api.nvim_win_is_valid(m.win), "the menu did not open")
+  local lines = vim.deepcopy(m.lines)
+  if choice then
+    H.keys(choice)
+    H.settle()
+  end
+  return lines
+end
+
+local function entries(dir)
+  return require("rift.output").list(dir)
+end
+
+local cases = {
+  {
+    "git: lists local and remote branches with tracking and ahead counts",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      local lines = H.screen_lines(s)
+      H.contains(lines, "1 status  2 log  3 branches  4 stash")
+      H.contains(lines, "Local 2")
+      H.contains(lines, "⎇ feature  → origin/feature ↑2")
+      H.contains(lines, "⎇ main  no upstream")
+      H.contains(lines, "Remote origin 2")
+      H.contains(lines, "⇡ origin/feature  ← feature")
+      H.contains(lines, "⇡ origin/main")
+      -- The cursor starts on the checked-out branch and the pane shows its commits.
+      H.eq("feature", s:item_at().ref.name)
+      local side = H.side_lines(s)
+      H.contains(side, "f3")
+      H.contains(side, "Output")
+    end,
+  },
+  {
+    "git: <CR> switches branch, n makes one, R renames, D deletes",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ main")
+      H.keys("<CR>")
+      H.eq("main", git(dir, "branch --show-current"))
+      -- Uncommitted changes came along.
+      H.contains(git(dir, "status --porcelain"), "src/util.lua")
+      H.screen_goto(s, "⎇ feature")
+      H.input("topic", function()
+        H.keys("n")
+      end)
+      H.eq("topic", git(dir, "branch --show-current"))
+      H.eq(git(dir, "rev-parse feature"), git(dir, "rev-parse topic"))
+      H.screen_goto(s, "⎇ topic")
+      H.input("topic-2", function()
+        H.keys("R")
+      end)
+      H.eq("topic-2", git(dir, "branch --show-current"))
+      H.contains(H.screen_lines(s), "⎇ topic-2")
+      -- The checked-out branch can't be deleted.
+      H.screen_goto(s, "⎇ topic-2")
+      H.keys("D")
+      H.contains(H.notes, "topic-2 is checked out")
+      H.screen_goto(s, "⎇ main")
+      local asked = H.answer(true, function()
+        H.keys("D")
+      end)
+      H.contains(asked[1], "Delete branch main?")
+      H.eq("", git(dir, "branch --list main"))
+    end,
+  },
+  {
+    "git: D asks again before deleting an unmerged branch",
+    function()
+      local dir = H.git_repo()
+      git(dir, "branch spike main && git checkout -q spike && git commit -q --allow-empty -m spike && git checkout -q feature")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ spike")
+      local asked = H.answer(true, function()
+        H.keys("D")
+      end)
+      H.eq(2, #asked)
+      H.contains(asked[2], "aren't merged anywhere")
+      H.eq("", git(dir, "branch --list spike"))
+    end,
+  },
+  {
+    "git: <CR> on a remote branch makes a tracking local branch",
+    function()
+      local dir = H.git_repo()
+      git(dir, "branch -q -D main && git update-ref refs/remotes/origin/release HEAD~1")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⇡ origin/release")
+      H.keys("<CR>")
+      H.eq("release", git(dir, "branch --show-current"))
+      H.eq("origin/release", git(dir, "rev-parse --abbrev-ref release@{upstream}"))
+    end,
+  },
+  {
+    "git: t sets and unsets the upstream",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      H.screen_goto(s, "⇡ origin/main")
+      H.keys("t")
+      H.eq("origin/main", git(dir, "rev-parse --abbrev-ref main@{upstream}"))
+      H.contains(H.screen_lines(s), "⎇ main  → origin/main")
+      H.screen_goto(s, "⎇ main")
+      H.keys("t")
+      H.contains(H.screen_lines(s), "⎇ main  no upstream")
+    end,
+  },
+  {
+    "git: P pushes to the upstream and the result lands in the output pane",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main && git push -q origin feature~2:refs/heads/feature && git fetch -q origin")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ feature")
+      local lines = menu("P")
+      H.contains(lines, "Push feature")
+      H.contains(lines, "p    push to origin/feature  · 2 commits")
+      H.contains(lines, "f    force with lease")
+      H.contains(lines, "F    fetch all remotes")
+      H.contains(lines, "r    pull, rebasing feature")
+      H.keys("p")
+      H.settle()
+      H.eq(git(dir, "rev-parse feature"), H.sh(bare, "git rev-parse feature"))
+      local e = entries(dir)[1]
+      H.ok(e and e.ok, "the push succeeded")
+      H.eq("push origin feature", e.label)
+      H.contains(H.side_lines(s), "✓ push origin feature · updated")
+      H.contains(H.screen_lines(s), "⎇ feature  → origin/feature")
+      H.not_contains(H.screen_lines(s), "↑2")
+    end,
+  },
+  {
+    "git: a rejected push says why; force with lease asks first",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin feature && git fetch -q origin")
+      -- Someone else rewrites the remote branch.
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m theirs && git push -q origin feature")
+      git(dir, "commit -q --allow-empty -m mine")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ feature")
+      menu("P", "p")
+      local e = entries(dir)[1]
+      H.ok(e and not e.ok, "the push was rejected")
+      H.contains(e.note, "rejected")
+      H.contains(H.side_lines(s), "✗ push origin feature · rejected")
+      -- The lease is the last fetch, so a fetch first lets force overwrite it.
+      git(dir, "fetch -q origin")
+      local asked = H.answer(true, function()
+        menu("P", "f")
+      end)
+      H.contains(asked[1], "Force-push feature to origin/feature?")
+      H.eq(git(dir, "rev-parse feature"), H.sh(bare, "git rev-parse feature"))
+    end,
+  },
+  {
+    "git: a branch with no upstream is pushed and tracked",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ main")
+      local lines = menu("P", "p")
+      H.contains(lines, "push to origin/main and track it")
+      H.eq(git(dir, "rev-parse main"), H.sh(bare, "git rev-parse main"))
+      H.eq("origin/main", git(dir, "rev-parse --abbrev-ref main@{upstream}"))
+    end,
+  },
+  {
+    "git: F fetches and m fast-forwards the branch",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin feature && git fetch -q origin")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m upstream-work && git push -q origin feature")
+      local s = H.screen(dir)
+      menu("F", "F")
+      H.ok(entries(dir)[1].ok, "fetch ran")
+      H.contains(H.screen_lines(s), "↓1")
+      git(dir, "stash -q -u")
+      menu("F", "m")
+      local e = entries(dir)[2]
+      H.ok(e.ok, "pull ran: " .. tostring(e.note))
+      H.eq("upstream-work", git(dir, "log -1 --format=%s"))
+    end,
+  },
+  {
+    "git: d diffs the working tree against a branch",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      H.screen_goto(s, "⇡ origin/main")
+      H.keys("d")
+      local v = H.view()
+      H.ok(v and v.mode == "files", "a compare view opened")
+      H.contains(H.paths(v), "src/new.lua")
+    end,
+  },
+  {
+    "3 / 1 move between the status view and branches, reusing tabs",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      local tab = api.nvim_get_current_tabpage()
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("3")
+      local s = require("rift.screen").get()
+      H.ok(s and s.kind == "branches", "branches opened")
+      local n = #api.nvim_list_tabpages()
+      H.keys("1")
+      H.eq(tab, api.nvim_get_current_tabpage())
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("3")
+      H.eq(s.tab, api.nvim_get_current_tabpage())
+      H.eq(n, #api.nvim_list_tabpages())
+    end,
+  },
+  {
+    "jj: lists bookmarks, tracks, pushes and fetches",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      local s = H.screen(dir)
+      local lines = H.screen_lines(s)
+      H.contains(lines, "4 op log")
+      H.contains(lines, "Bookmarks 2")
+      H.contains(lines, "⎇ feature  not on a remote")
+      H.eq("feature", s:item_at().ref.name)
+      local m = menu("P")
+      H.contains(m, "p    push feature to origin  · new on origin")
+      H.contains(m, "t    push every tracked bookmark that moved")
+      H.keys("p")
+      H.settle()
+      H.eq(jj(dir, "log --no-graph -r feature -T commit_id"), H.sh(bare, "git rev-parse feature"))
+      H.contains(H.screen_lines(s), "⎇ feature  → feature@origin")
+      H.contains(H.screen_lines(s), "⇡ feature@origin  tracked")
+      H.contains(H.side_lines(s), "✓ push feature to origin")
+      -- Untrack and track again from the remote row.
+      H.screen_goto(s, "⇡ feature@origin")
+      H.keys("t")
+      H.contains(H.screen_lines(s), "⇡ feature@origin  not tracked")
+      H.keys("t")
+      H.contains(H.screen_lines(s), "⇡ feature@origin  tracked")
+      menu("F", "F")
+      H.ok(entries(dir)[#entries(dir)].ok, "fetch ran")
+    end,
+  },
+  {
+    "jj: <CR> starts a change on a bookmark, n makes one at @, D deletes",
+    function()
+      local dir = H.jj_repo()
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ main")
+      H.keys("<CR>")
+      H.eq(jj(dir, "log --no-graph -r main -T commit_id"), jj(dir, "log --no-graph -r @- -T commit_id"))
+      -- @ is empty now, so the bookmark goes on @-.
+      local asked = H.input("topic", function()
+        H.keys("n")
+      end)
+      H.contains(asked[1], "at @-")
+      H.eq("main topic", jj(dir, "log --no-graph -r @- -T 'local_bookmarks.join(\" \")'"))
+      H.screen_goto(s, "⎇ topic")
+      asked = H.answer(true, function()
+        H.keys("D")
+      end)
+      H.contains(asked[1], "Delete bookmark topic?")
+      H.not_contains(H.screen_lines(s), "⎇ topic")
+    end,
+  },
+  {
+    "output: a summary for fetches, pushes and failures",
+    function()
+      local o = require("rift.output")
+      H.eq("up to date", o.summarize("fetch", { code = 0, stdout = "", stderr = "" }))
+      H.eq("2 refs updated", o.summarize("fetch", { code = 0, stdout = "", stderr = "From x\n   abc..def  main -> origin/main\n * [new branch]  x -> origin/x\n" }))
+      H.eq("rejected, fetch first", o.summarize("push", { code = 1, stdout = "", stderr = "To x\n ! [rejected]        feature -> feature (fetch first)\nerror: failed to push some refs\n" }))
+      H.eq("could not read from remote", o.summarize("fetch", { code = 128, stdout = "", stderr = "fatal: could not read from remote\n" }))
+      H.eq("up to date", o.summarize("push", { code = 0, stdout = "", stderr = "Everything up-to-date\n" }))
+      H.eq("up to date", o.summarize("push", { code = 0, stdout = "", stderr = "Nothing changed.\n" }))
+    end,
+  },
+}
+
+return cases
