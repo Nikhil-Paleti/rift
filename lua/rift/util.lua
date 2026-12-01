@@ -177,6 +177,16 @@ function M.sl_escape(s)
   return (s:gsub("%%", "%%%%"))
 end
 
+--- A diff window's winbar: the revision, the path (cut from the left when the
+--- window is narrow, so the revision stays) and an optional badge on the right.
+function M.winbar(rev, path, badge)
+  local s = "%#RiftWinbarRev# " .. M.sl_escape(rev or "") .. " %#RiftWinbarSep#│ %<%#RiftWinbarPath#" .. M.sl_escape(path or "")
+  if badge then
+    s = s .. " %=%#RiftWinbarBadge# " .. M.sl_escape(badge) .. " "
+  end
+  return s
+end
+
 function M.notify(msg, level)
   vim.notify("rift: " .. msg, level or vim.log.levels.INFO)
 end

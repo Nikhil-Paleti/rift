@@ -274,12 +274,17 @@ function Screen:render()
     self:focus(function(it)
       return it.id == keep.id
     end)
-  elseif not self.placed and self.loaded then
-    local _ = self:focus(function(it)
+  elseif self.loaded and (not self.placed or not keep) then
+    -- First load, or the cursor sits on no item (say the list was empty):
+    -- go to the current row, else the first one.
+    local moved = self:focus(function(it)
       return it.ref and it.ref.head or it.row and it.row.current
     end) or self:focus(function(it)
       return it.kind ~= "section"
     end)
+    if moved and self.placed then
+      self:on_cursor()
+    end
   end
   self.placed = self.placed or self.loaded
   self:set_winbar()

@@ -251,12 +251,13 @@ local function pick_ref(a, title, on_choice)
   util.spawn(function()
     local refs = a:refs()
     local trunk = a:trunk()
+    -- Trunk first, then local branches, remote ones, tags; otherwise as listed.
+    local rank = { ["local"] = 1, bookmark = 1, remote = 2, tag = 3 }
+    for i, r in ipairs(refs) do
+      r._order = (r.name == trunk and 0 or (rank[r.kind] or 2)) * 1e6 + i
+    end
     table.sort(refs, function(x, y)
-      local xt, yt = x.name == trunk, y.name == trunk
-      if xt ~= yt then
-        return xt
-      end
-      return false
+      return x._order < y._order
     end)
     local items = {}
     for _, r in ipairs(refs) do

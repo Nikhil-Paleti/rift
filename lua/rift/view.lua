@@ -484,13 +484,7 @@ end
 
 -- Diff display -----------------------------------------------------------------------
 
-local function winbar(rev, path, badge, active)
-  local s = "%#RiftWinbarRev# " .. util.sl_escape(rev or "") .. " %#RiftWinbarSep#│ %#RiftWinbarPath#" .. util.sl_escape(path or "")
-  if badge then
-    s = s .. "%=%#RiftWinbarBadge#" .. util.sl_escape(badge) .. " "
-  end
-  return s
-end
+local winbar = util.winbar
 
 --- Close the third (theirs) window of the conflict layout, if it's open.
 function View:close_theirs()

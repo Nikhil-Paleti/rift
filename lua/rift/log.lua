@@ -451,6 +451,39 @@ function Log:render()
     b:add({ { " " }, { "No commits", "RiftDim" } })
   end
   local editing = self.state and self.state.target and self.state.target.short
+  local width = api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80
+  -- Shorten a long subject (to 30 columns at most) so the row and its date
+  -- fit; when that isn't enough, drop the date rather than the subject.
+  local function fit(chunks, si, date)
+    local used = 0
+    for _, ch in ipairs(chunks) do
+      used = used + vim.fn.strdisplaywidth(ch[1])
+    end
+    local function cut(over, min)
+      if over <= 0 or not si then
+        return over
+      end
+      local sub = chunks[si][1]
+      local n = vim.fn.strchars(sub)
+      local keep = math.max(min, n - over - 1)
+      if keep < n then
+        chunks[si][1] = vim.fn.strcharpart(sub, 0, keep) .. "…"
+        return over - (n - keep - 1)
+      end
+      return over
+    end
+    if date then
+      local orig = si and chunks[si][1]
+      if cut(used + vim.fn.strdisplaywidth(date) + 3 - width, 30) <= 0 then
+        return date
+      end
+      if si then
+        chunks[si][1] = orig
+      end
+    end
+    cut(used + 1 - width, 12)
+    return nil
+  end
   for i, row in ipairs(self.rows) do
     local c = row.commit
     local chunks = { { " " } }
@@ -459,8 +492,10 @@ function Log:render()
       chunks[#chunks + 1] = { " " }
       chunks[#chunks + 1] = { c.short, c.base and "RiftDim" or "RiftHash" }
       chunks[#chunks + 1] = { " " }
+      local si
       if c.subject then
         chunks[#chunks + 1] = { c.subject, c.head and "RiftStrong" or "RiftFile" }
+        si = #chunks
       else
         chunks[#chunks + 1] = { c.empty and "(empty)" or "(no description)", "RiftDim" }
       end
@@ -474,7 +509,8 @@ function Log:render()
       if c.base then
         vim.list_extend(chunks, { { "  " }, { "merge base", "RiftBase" } })
       end
-      b:add(chunks, { kind = "commit", idx = i }, { right = c.date and c.date ~= "" and { { c.date .. " ", "RiftDim" } } or nil })
+      local date = fit(chunks, si, c.date ~= "" and c.date or nil)
+      b:add(chunks, { kind = "commit", idx = i }, { right = date and { { date .. " ", "RiftDim" } } or nil })
     else
       b:add(chunks)
     end

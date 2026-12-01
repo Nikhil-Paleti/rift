@@ -456,13 +456,7 @@ end
 
 -- Diff windows -----------------------------------------------------------------------
 
-local function winbar(rev, path, badge)
-  local s = "%#RiftWinbarRev# " .. util.sl_escape(rev or "") .. " %#RiftWinbarSep#│ %#RiftWinbarPath#" .. util.sl_escape(path or "")
-  if badge then
-    s = s .. "%=%#RiftWinbarBadge#" .. util.sl_escape(badge) .. " "
-  end
-  return s
-end
+local winbar = util.winbar
 
 local function lines_of(content)
   if not content or content == "" then
