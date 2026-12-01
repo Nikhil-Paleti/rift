@@ -70,6 +70,25 @@ keys are "<mode> <lhs>", like "x s".
 The commit editor opens in a split: `:w` or `<C-s>` commits, `q` cancels and
 keeps a draft, `<C-a>` switches a commit to an amend.
 
+GRAPH                                                          *rift-graph*
+
+:RiftLog draws the branch from its merge base up. The cursor previews a
+commit; `<CR>` opens its diff. On a commit:
+
+  e   edit it (jj: jj edit · git: a rebase that stops there); C finishes,
+      A aborts
+  d   reword (git) / describe (jj)
+  s   squash into its parent, keeping the parent's message
+  x   drop (git) / abandon (jj), after asking
+  r   rebase it and what's above it onto a ref you pick
+  b   new branch (git) / set a bookmark (jj) here
+  S   jj: split it (edit it, then select lines and press S in status)
+  P   the reorder plan: one line per commit, newest first; move lines and
+      start them with pick, drop or fixup, then :w applies it all
+  u   undo (jj: the last operation, or a whole plan · git: the branch's
+      last reflog entry, with `git reset --keep`, after asking)
+  .   all of these in a menu
+
 HIGHLIGHTS                                                *rift-highlights*
 
 All groups start with `Rift` and link to standard groups (Added, Removed,

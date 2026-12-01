@@ -84,73 +84,130 @@ local function close(state)
   if state.buf and api.nvim_buf_is_valid(state.buf) then
     pcall(api.nvim_buf_delete, state.buf, { force = true })
   end
-  M.current = nil
+  if M.current == state then
+    M.current = nil
+  end
 end
 
 local function fail(what, res)
   util.warn(what .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^Error: ", ""):gsub("^fatal: ", ""))
 end
+M.fail = fail
 
-local function submit(state)
-  if state.busy then
-    return
-  end
-  local view, a, kind = state.view, state.view.adapter, state.kind
-  local msg = strip(api.nvim_buf_get_lines(state.buf, 0, -1, false), comment_char(a))
-  if msg == "" and a.kind == "git" then
-    return util.warn("the message is empty: nothing was committed")
-  end
-  state.busy = true
-  util.spawn(function()
-    local res
-    if a.kind == "jj" then
-      a:snapshot()
-      if kind == "commit" then
-        res = a:run({ "commit", "-m", msg }, true)
-      else
-        res = a:run({ "describe", "-r", "@", "-m", msg }, true)
-      end
-    else
-      local args = { "commit", "--cleanup=whitespace", "-F", "-" }
-      if kind == "amend" then
-        args[#args + 1] = "--amend"
-      elseif kind == "reword" then
-        vim.list_extend(args, { "--amend", "--only" })
-      elseif state.all then
-        args[#args + 1] = "--all"
-      end
-      res = a:run(args, { stdin = msg .. "\n", env = { GIT_EDITOR = "true" } })
-    end
-    state.busy = false
-    if res.code ~= 0 then
-      return fail("couldn't " .. TITLES[kind], res)
-    end
-    M.drafts[a.root .. ":" .. kind] = nil
-    close(state)
-    local subject = vim.split(msg, "\n", { plain = true })[1]
-    local done = {
-      commit = a.kind == "jj" and "committed @: " or "committed: ",
-      amend = "amended HEAD: ",
-      reword = "reworded HEAD: ",
-      describe = "described @: ",
-    }
-    util.notify(done[kind] .. (subject ~= "" and subject or "(no description)"))
-    require("rift.ops").refresh_all()
-  end)
+local function body_of(lines, cc)
+  return vim.tbl_filter(function(l)
+    return l:sub(1, #cc) ~= cc
+  end, lines)
 end
 
---- Open the editor. kind: "commit" | "amend" | "reword" | "describe".
-function M.open(view, kind)
-  local a = view.adapter
+--- A message editor in a bottom split.
+---@param opts { adapter: table, title: string, verb: string, initial: string[], comments: string[],
+---  draft_key: string, allow_empty?: boolean, extra_keys?: table, win?: integer,
+---  submit: fun(msg: string): (boolean, string?) } submit runs in a coroutine and
+---  returns ok (true closes the editor) and a message to show.
+function M.message(opts)
+  local a = opts.adapter
+  local cc = comment_char(a)
   if M.current then
     close(M.current)
   end
+  local initial = M.drafts[opts.draft_key] or opts.initial
+  while #initial > 1 and initial[#initial] == "" do
+    initial[#initial] = nil
+  end
+  local state = { opts = opts }
+  local buf = api.nvim_create_buf(false, true)
+  state.buf = buf
+  vim.bo[buf].buftype = "acwrite"
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].swapfile = false
+  pcall(api.nvim_buf_set_name, buf, "rift://" .. opts.draft_key)
+  api.nvim_buf_set_lines(buf, 0, -1, false, vim.list_extend(vim.deepcopy(initial), opts.comments))
+  vim.bo[buf].modified = false
+  pcall(function()
+    vim.bo[buf].filetype = a.kind == "jj" and "jjdescription" or "gitcommit"
+  end)
+  if opts.win and api.nvim_win_is_valid(opts.win) then
+    api.nvim_set_current_win(opts.win)
+  end
+  vim.cmd("botright 14split")
+  state.win = api.nvim_get_current_win()
+  api.nvim_win_set_buf(state.win, buf)
+  vim.wo[state.win].winfixheight = true
+  vim.wo[state.win].spell = true
+  local function k(key, text)
+    return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
+  end
+  local hints = { k("<C-s>", opts.verb), k("q", "cancel") }
+  for _, e in ipairs(opts.extra_keys or {}) do
+    hints[#hints + 1] = k(e[1], e[2])
+  end
+  vim.wo[state.win].winbar = "%#RiftWinbarRev# " .. util.sl_escape(opts.title) .. " %#RiftWinbarSep#│ " .. table.concat(hints, "  ")
+  M.current = state
+  api.nvim_win_set_cursor(state.win, { 1, #(initial[1] or "") })
+
+  local function submit()
+    if state.busy then
+      return
+    end
+    local msg = strip(api.nvim_buf_get_lines(buf, 0, -1, false), cc)
+    if msg == "" and not opts.allow_empty then
+      return util.warn("the message is empty: nothing was changed")
+    end
+    state.busy = true
+    util.spawn(function()
+      local ok, note = opts.submit(msg)
+      state.busy = false
+      if not ok then
+        return
+      end
+      M.drafts[opts.draft_key] = nil
+      close(state)
+      if note then
+        util.notify(note)
+      end
+      require("rift.ops").refresh_all()
+    end)
+  end
+  state.submit = submit
+
+  local map = { buffer = buf, silent = true, nowait = true }
+  vim.keymap.set({ "n", "i" }, "<C-s>", function()
+    vim.cmd("stopinsert")
+    submit()
+  end, map)
+  vim.keymap.set("n", "q", function()
+    local body = body_of(api.nvim_buf_get_lines(buf, 0, -1, false), cc)
+    if strip(body, cc) ~= "" and strip(body, cc) ~= strip(opts.initial, cc) then
+      M.drafts[opts.draft_key] = body
+      util.notify("draft kept: it comes back next time")
+    end
+    close(state)
+  end, map)
+  for _, e in ipairs(opts.extra_keys or {}) do
+    vim.keymap.set({ "n", "i" }, e[1], function()
+      vim.cmd("stopinsert")
+      e[3](body_of(api.nvim_buf_get_lines(buf, 0, -1, false), cc), state)
+    end, map)
+  end
+  api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = submit })
+  if (initial[1] or "") == "" then
+    vim.cmd("startinsert")
+  end
+  return state
+end
+
+M.close = close
+
+local VERBS = { commit = "commit", amend = "amend", reword = "reword", describe = "save" }
+local DONE = { amend = "amended HEAD: ", reword = "reworded HEAD: ", describe = "described @: " }
+
+--- Open the editor from the status view. kind: "commit" | "amend" | "reword" | "describe".
+function M.open(view, kind)
+  local a = view.adapter
   util.spawn(function()
     local initial
-    local key = a.root .. ":" .. kind
-    if M.drafts[key] then
-      initial = M.drafts[key]
-    elseif a.kind == "jj" then
+    if a.kind == "jj" then
       a:snapshot()
       initial = vim.split(a:message(a.wc) or "", "\n", { plain = true })
     elseif kind == "amend" or kind == "reword" then
@@ -161,83 +218,66 @@ function M.open(view, kind)
     else
       initial = { "" }
     end
-    while #initial > 1 and initial[#initial] == "" do
-      initial[#initial] = nil
-    end
     local comments, files = summary(view, kind)
     if a.kind == "git" and kind == "commit" and #files == 0 then
       return util.notify("nothing to commit: stage changes with s first")
     end
-    local state = { view = view, kind = kind, all = a.kind == "git" and kind == "commit" and #section(view, "staged") == 0 }
-    local buf = api.nvim_create_buf(false, true)
-    state.buf = buf
-    vim.bo[buf].buftype = "acwrite"
-    vim.bo[buf].bufhidden = "wipe"
-    vim.bo[buf].swapfile = false
-    pcall(api.nvim_buf_set_name, buf, "rift://" .. kind .. "/" .. a.root)
-    local lines = vim.list_extend(vim.deepcopy(initial), comments)
-    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modified = false
-    pcall(function()
-      vim.bo[buf].filetype = a.kind == "jj" and "jjdescription" or "gitcommit"
-    end)
-    if view:valid() then
-      api.nvim_set_current_win(view.wins.right)
-    end
-    vim.cmd("botright 14split")
-    state.win = api.nvim_get_current_win()
-    api.nvim_win_set_buf(state.win, buf)
-    vim.wo[state.win].winfixheight = true
-    vim.wo[state.win].spell = true
-    local function k(key_, text)
-      return "%#RiftKey#" .. key_ .. "%#RiftDim# " .. text
-    end
-    vim.wo[state.win].winbar = "%#RiftWinbarRev# " .. TITLES[kind] .. " %#RiftWinbarSep#│ "
-      .. table.concat({ k("<C-s>", kind == "describe" and "save" or kind), k("q", "cancel") }, "  ")
-      .. (a.kind == "git" and kind == "commit" and ("  " .. k("<C-a>", "amend instead")) or "")
-    M.current = state
-    api.nvim_win_set_cursor(state.win, { 1, #(initial[1] or "") })
-    local opts = { buffer = buf, silent = true, nowait = true }
-    vim.keymap.set({ "n", "i" }, "<C-s>", function()
-      vim.cmd("stopinsert")
-      submit(state)
-    end, opts)
-    vim.keymap.set("n", "q", function()
-      local text = api.nvim_buf_get_lines(buf, 0, -1, false)
-      local body = {}
-      for _, l in ipairs(text) do
-        if l:sub(1, #comment_char(a)) ~= comment_char(a) then
-          body[#body + 1] = l
-        end
-      end
-      if strip(body, comment_char(a)) ~= "" and strip(body, comment_char(a)) ~= strip(initial, comment_char(a)) then
-        M.drafts[key] = body
-        util.notify("draft kept: " .. (a.kind == "jj" and "d" or "c") .. " opens it again")
-      end
-      close(state)
-    end, opts)
+    local all = a.kind == "git" and kind == "commit" and #section(view, "staged") == 0
+    local extra
     if a.kind == "git" and kind == "commit" then
-      vim.keymap.set({ "n", "i" }, "<C-a>", function()
-        local body = api.nvim_buf_get_lines(buf, 0, -1, false)
-        if strip(body, "#") ~= "" then
-          M.drafts[a.root .. ":amend"] = vim.tbl_filter(function(l)
-            return l:sub(1, 1) ~= "#"
-          end, body)
-        end
-        vim.cmd("stopinsert")
-        close(state)
-        M.open(view, "amend")
-      end, opts)
+      extra = {
+        {
+          "<C-a>",
+          "amend instead",
+          function(body, state)
+            if strip(body, "#") ~= "" then
+              M.drafts[a.root .. ":amend"] = body
+            end
+            close(state)
+            M.open(view, "amend")
+          end,
+        },
+      }
     end
-    api.nvim_create_autocmd("BufWriteCmd", {
-      buffer = buf,
-      callback = function()
-        submit(state)
+    M.message({
+      adapter = a,
+      title = TITLES[kind],
+      verb = VERBS[kind],
+      initial = initial,
+      comments = comments,
+      draft_key = a.root .. ":" .. kind,
+      allow_empty = a.kind == "jj",
+      extra_keys = extra,
+      win = view:valid() and view.wins.right or nil,
+      submit = function(msg)
+        local res
+        if a.kind == "jj" then
+          a:snapshot()
+          if kind == "commit" then
+            res = a:run({ "commit", "-m", msg }, true)
+          else
+            res = a:run({ "describe", "-r", "@", "-m", msg }, true)
+          end
+        else
+          local args = { "commit", "--cleanup=whitespace", "-F", "-" }
+          if kind == "amend" then
+            args[#args + 1] = "--amend"
+          elseif kind == "reword" then
+            vim.list_extend(args, { "--amend", "--only" })
+          elseif all then
+            args[#args + 1] = "--all"
+          end
+          res = a:run(args, { stdin = msg .. "\n", env = { GIT_EDITOR = "true" } })
+        end
+        if res.code ~= 0 then
+          fail("couldn't " .. TITLES[kind], res)
+          return false
+        end
+        local subject = vim.split(msg, "\n", { plain = true })[1]
+        local done = DONE[kind] or (a.kind == "jj" and "committed @: " or "committed: ")
+        return true, done .. (subject ~= "" and subject or "(no description)")
       end,
     })
-    if (initial[1] or "") == "" then
-      vim.cmd("startinsert")
-    end
   end)
 end
 

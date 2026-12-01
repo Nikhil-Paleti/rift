@@ -1,0 +1,288 @@
+local H = require("tests.helpers")
+local api = vim.api
+
+local function subjects(dir, range)
+  return vim.split(H.sh(dir, "git log --format=%s " .. (range or "main..HEAD")), "\n")
+end
+
+local function jj_subjects(dir)
+  return vim.split(H.sh(dir, "jj log --no-graph -r 'main..@-' -T 'description.first_line() ++ \"\\n\"' 2>/dev/null"), "\n")
+end
+
+local function with_select(pick, fn)
+  local real = vim.ui.select
+  vim.ui.select = function(items, opts, cb)
+    for _, it in ipairs(items) do
+      if opts.format_item(it):find(pick, 1, true) then
+        return cb(it)
+      end
+    end
+    error("no item matching " .. pick)
+  end
+  local ok, err = pcall(fn)
+  vim.ui.select = real
+  if not ok then
+    error(err, 2)
+  end
+end
+
+local function with_input(answer, fn)
+  local real = vim.ui.input
+  vim.ui.input = function(_, cb)
+    cb(answer)
+  end
+  local ok, err = pcall(fn)
+  vim.ui.input = real
+  if not ok then
+    error(err, 2)
+  end
+end
+
+--- Replace the plan buffer's commit lines and apply it.
+local function apply_plan(lines)
+  local p = require("rift.plan").current
+  H.ok(p, "plan opened")
+  local all = api.nvim_buf_get_lines(p.buf, 0, -1, false)
+  local comments = vim.tbl_filter(function(l)
+    return l:match("^#") or l == ""
+  end, all)
+  api.nvim_buf_set_lines(p.buf, 0, -1, false, vim.list_extend(vim.deepcopy(lines), comments))
+  api.nvim_set_current_win(p.win)
+  vim.cmd("write")
+  H.settle()
+end
+
+local function short(dir, subject, jj)
+  if jj then
+    return H.sh(dir, ("jj log --no-graph -r 'description(exact:\"%s\\n\")' -T 'change_id.shortest(8)' 2>/dev/null"):format(subject))
+  end
+  return H.sh(dir, ("git log --format=%%h --grep='^%s$' main..HEAD"):format(subject))
+end
+
+local jj = vim.fn.executable("jj") == 1
+
+return {
+  -- git ----------------------------------------------------------------------------
+  {
+    "git: d rewords a commit below HEAD and keeps your working tree",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      H.keys("d")
+      local ed = require("rift.editor").current
+      H.ok(ed, "editor opened")
+      H.eq("f2", api.nvim_buf_get_lines(ed.buf, 0, 1, false)[1])
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "f2: rename the guide" })
+      H.keys("<Esc><C-s>")
+      H.eq({ "f3", "f2: rename the guide", "f1" }, subjects(dir))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.eq("scratch\n", H.read(dir, "notes.txt"))
+      H.contains(H.log_lines(l), "f2: rename the guide")
+    end,
+  },
+  {
+    "git: s squashes a commit into its parent, keeping the parent's message",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f3")
+      H.keys("s")
+      H.eq({ "f2", "f1" }, subjects(dir))
+      H.eq("return 'new'", H.sh(dir, "git show HEAD:src/new.lua"))
+    end,
+  },
+  {
+    "git: s refuses to squash into the merge base",
+    function()
+      local dir = H.git_repo()
+      local before = H.sh(dir, "git rev-parse HEAD")
+      local l = H.open_log(dir)
+      H.log_goto(l, "f1")
+      H.keys("s")
+      H.eq(before, H.sh(dir, "git rev-parse HEAD"))
+      H.contains(table.concat(H.notes, "\n"), "on trunk")
+    end,
+  },
+  {
+    "git: x drops a commit after asking, and u undoes it",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      local asked = H.answer(true, function()
+        H.keys("x")
+      end)
+      H.eq(1, #asked)
+      H.eq({ "f3", "f1" }, subjects(dir))
+      H.eq("line 1\nline 2\nline 3\nline 4\nline 5", H.sh(dir, "git show HEAD:docs/guide.md"))
+      asked = H.answer(true, function()
+        H.keys("u")
+      end)
+      H.contains(asked[1], "rebase")
+      H.eq({ "f3", "f2", "f1" }, subjects(dir))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: r rebases the branch onto another ref",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f1")
+      with_select("origin/main", function()
+        H.keys("r")
+      end)
+      H.eq({ "f3", "f2", "f1" }, subjects(dir, "origin/main..HEAD"))
+      H.eq(H.sh(dir, "git rev-parse origin/main"), H.sh(dir, "git merge-base HEAD origin/main"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: b makes a branch at the commit",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      with_input("topic", function()
+        H.keys("b")
+      end)
+      H.eq(H.sh(dir, "git rev-parse HEAD~1"), H.sh(dir, "git rev-parse topic"))
+      H.eq("feature", H.sh(dir, "git branch --show-current"))
+    end,
+  },
+  {
+    "git: the plan reorders the branch in one rebase",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.keys("P")
+      local p = require("rift.plan").current
+      H.eq({ "f3", "f2", "f1" }, vim.tbl_map(function(c)
+        return c.subject
+      end, p.commits))
+      apply_plan({ "pick " .. short(dir, "f2"), "pick " .. short(dir, "f3"), "pick " .. short(dir, "f1") })
+      H.eq({ "f2", "f3", "f1" }, subjects(dir))
+      H.eq(nil, require("rift.plan").current)
+      H.eq(1, #vim.split(H.sh(dir, "git reflog -n 1 --format=%gs feature"), "\n"))
+      H.contains(H.sh(dir, "git reflog -n 1 --format=%gs feature"), "rebase")
+    end,
+  },
+  {
+    "git: the plan folds with fixup and drops a deleted line",
+    function()
+      local dir = H.git_repo()
+      H.open_log(dir)
+      H.keys("P")
+      local asked = H.answer(true, function()
+        apply_plan({ "fixup " .. short(dir, "f2"), "pick " .. short(dir, "f1") })
+      end)
+      H.contains(asked[1], short(dir, "f3"))
+      H.eq({ "f1" }, subjects(dir))
+      H.eq("line 1\nline 2\nline 3\nline 4\nline 5", H.sh(dir, "git show HEAD:docs/manual.md"))
+      H.eq("", H.sh(dir, "git ls-tree --name-only HEAD src/new.lua"))
+    end,
+  },
+  {
+    "git: the plan rejects a fixup with nothing below it",
+    function()
+      local dir = H.git_repo()
+      local before = H.sh(dir, "git rev-parse HEAD")
+      H.open_log(dir)
+      H.keys("P")
+      apply_plan({ "pick " .. short(dir, "f3"), "pick " .. short(dir, "f2"), "fixup " .. short(dir, "f1") })
+      H.ok(require("rift.plan").current, "plan stays open")
+      H.eq(before, H.sh(dir, "git rev-parse HEAD"))
+      H.contains(table.concat(H.notes, "\n"), "nothing below it")
+    end,
+  },
+  -- jj ----------------------------------------------------------------------------
+  {
+    "jj: d describes any change, s squashes, x abandons",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      H.keys("d")
+      local ed = require("rift.editor").current
+      api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "f2 described" })
+      H.keys("<Esc><C-s>")
+      H.eq({ "f3", "f2 described", "f1" }, jj_subjects(dir))
+      H.log_goto(l, "f3")
+      H.keys("s")
+      H.eq({ "f2 described", "f1" }, jj_subjects(dir))
+      H.eq("return 'new'", H.sh(dir, "jj file show -r @- src/new.lua 2>/dev/null"))
+      H.log_goto(l, "f1")
+      H.answer(true, function()
+        H.keys("x")
+      end)
+      H.eq({ "f2 described" }, jj_subjects(dir))
+    end,
+  },
+  {
+    "jj: the plan reorders, and u undoes all of it at once",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      local l = H.open_log(dir)
+      H.keys("P")
+      local p = require("rift.plan").current
+      local wc = p.commits[1]
+      H.ok(wc.wc, "@ is in the plan")
+      apply_plan({
+        "pick " .. wc.short,
+        "pick " .. short(dir, "f1", true),
+        "fixup " .. short(dir, "f2", true),
+        "pick " .. short(dir, "f3", true),
+      })
+      H.eq({ "f1", "f3" }, jj_subjects(dir))
+      H.eq("line 1\nline 2\nline 3\nline 4\nline 5", H.sh(dir, "jj file show -r @-- docs/manual.md 2>/dev/null"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.keys("u")
+      H.eq({ "f3", "f2", "f1" }, jj_subjects(dir))
+    end,
+  },
+  {
+    "jj: b sets a bookmark and r rebases onto main",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      with_input("topic", function()
+        H.keys("b")
+      end)
+      H.eq("f2", H.sh(dir, "jj log --no-graph -r topic -T description 2>/dev/null"))
+      H.log_goto(l, "f1")
+      with_select("main", function()
+        H.keys("r")
+      end)
+      H.eq("main-2", H.sh(dir, "jj log --no-graph -r 'description(exact:\"f1\\n\")-' -T description 2>/dev/null"))
+    end,
+  },
+  {
+    "jj: S edits the change and opens the status view on it",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f3")
+      H.keys("S")
+      local v = H.view()
+      H.ok(v and v.mode == "status", "status opened")
+      H.eq("f3", H.sh(dir, "jj log --no-graph -r @ -T description 2>/dev/null"))
+      H.contains(vim.tbl_map(function(f)
+        return f.section .. " " .. f.path
+      end, v.files), "wc src/new.lua")
+    end,
+  },
+}

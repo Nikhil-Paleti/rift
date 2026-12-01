@@ -137,6 +137,7 @@ local function git_edit(a, c)
   end
   util.notify(("editing %s %s: change files, then C amends and finishes, A aborts"):format(c.short, c.subject or ""))
   M.refresh_all()
+  return true
 end
 
 local function git_finish(a)
@@ -258,6 +259,7 @@ local function jj_edit(a, c)
   }
   util.notify(("editing %s %s: your changes go straight into it, C goes back, A undoes the edit"):format(c.short, c.subject or ""))
   M.refresh_all()
+  return true
 end
 
 local function jj_finish(a)
@@ -321,6 +323,14 @@ function M.edit(a, c)
   end)
 end
 
+--- Start editing `c` from inside a coroutine; true when it worked.
+function M.edit_now(a, c)
+  if a.kind == "jj" then
+    return jj_edit(a, c)
+  end
+  return git_edit(a, c)
+end
+
 function M.finish(a)
   util.spawn(function()
     if a.kind == "jj" then
@@ -359,14 +369,70 @@ function M.new(a, c)
   end)
 end
 
---- jj: undo the last operation.
-function M.undo(a)
-  if a.kind ~= "jj" then
-    return util.notify("undo in git is coming with the commit actions")
+--- Operations a multi-step jj command did, by repo root: { before, after }.
+--- Undo restores `before` while the repo is still at `after`.
+M.groups = {}
+
+function M.jj_op(a)
+  return jj_op(a)
+end
+
+--- git: what `u` would undo, from the branch's reflog (HEAD's when detached).
+local function git_last(a)
+  local name = a:current_name()
+  local ref = name ~= "HEAD" and name or "HEAD"
+  local res = a:run({ "reflog", "-n", "2", "--format=%H%x1f%gs", ref })
+  local entries = {}
+  for _, l in ipairs(util.lines(res.stdout)) do
+    local id, subject = unpack(vim.split(l, "\31", { plain = true }))
+    entries[#entries + 1] = { id = id, subject = subject }
   end
+  if #entries < 2 then
+    return nil
+  end
+  return { ref = ref, what = entries[1].subject, to = entries[2].id }
+end
+
+local function git_undo(a)
+  if git_state(a) then
+    return util.warn("a rebase is in progress: A aborts it")
+  end
+  local last = git_last(a)
+  if not last then
+    return util.notify("nothing to undo")
+  end
+  local to = a:short(last.to)
+  if not M.confirm(("Undo \"%s\"? %s goes back to %s; uncommitted changes are kept."):format(last.what, last.ref, to)) then
+    return
+  end
+  local res = a:run({ "reset", "--keep", last.to })
+  if res.code ~= 0 then
+    return fail("couldn't undo", res)
+  end
+  util.notify(("undid \"%s\": %s is at %s"):format(last.what, last.ref, to))
+  M.refresh_all()
+end
+
+--- Undo the last operation: jj's op log (a whole plan at once), or git's
+--- branch reflog (`git reset --keep`, after asking).
+function M.undo(a)
   util.spawn(function()
+    if a.kind ~= "jj" then
+      return git_undo(a)
+    end
     a:snapshot()
-    local res = a:run({ "undo" }, true)
+    local group = M.groups[a.root]
+    local res
+    if group and jj_op(a) == group.after then
+      res = a:run({ "op", "restore", group.before }, true)
+      M.groups[a.root] = nil
+      if res.code == 0 then
+        util.notify("undid " .. group.what)
+        return M.refresh_all()
+      end
+    else
+      res = a:run({ "undo" }, true)
+    end
     if res.code ~= 0 then
       fail("couldn't undo", res)
     else

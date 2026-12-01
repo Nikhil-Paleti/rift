@@ -115,13 +115,26 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `<CR>` `o` | open the commit's diff (or the file under the cursor in the preview) |
 | `e` | edit this commit |
 | `C` `A` | finish / abort the edit |
+| `d` | reword (git) or describe (jj) it |
+| `s` | squash it into its parent, keeping the parent's message |
+| `x` | drop (git) or abandon (jj) it, after asking |
+| `r` | rebase it and what's above it onto a branch you pick |
+| `b` | git: new branch here · jj: set a bookmark here |
+| `S` | jj: split it (makes it `@` and opens the status view) |
+| `P` | the reorder plan for the whole branch |
 | `n` | jj: new change on top of this one |
-| `u` | jj: undo the last operation |
+| `u` | undo: jj's last operation (a whole plan at once), or git's last change to the branch from its reflog, after asking |
 | `J` `K` | next / previous commit |
 | `W` | this branch ⇄ all history |
 | `/` | show a revset or range instead |
 | `.` | menu of actions |
 | `y` | copy the commit id |
+
+The reorder plan lists the branch newest first, like the graph. Move lines
+(`dd` `p`, or `<C-j>` `<C-k>`), start a line with `pick`, `drop` or `fixup`
+(`gp` `gd` `gf`), and `:w` applies it in one step: one interactive rebase in
+git, or a few jj operations that `u` undoes together. `fixup` folds a commit
+into the one below it and keeps that one's message; a deleted line is dropped.
 
 In the diff windows: `<Tab>`, `<S-Tab>`, `]r`, `[r`, `<leader>e` (focus panel),
 `<leader>b` (show / hide panel), `<leader>p` (pick), `g?` (help). Your own
@@ -167,5 +180,5 @@ The tests build real temporary git and jj repos and drive rift headlessly.
 
 ## Roadmap
 
-The rest of the lazygit replacement: more graph actions and reordering,
-branches and remotes, stash and the jj op log, and conflict resolution.
+The rest of the lazygit replacement: branches and remotes (push, fetch, pull),
+stash and the jj op log, and conflict resolution.

@@ -46,7 +46,15 @@ M.actions = {
   new = { "new change on top (jj)", function(l) l:new_change() end },
   finish = { "finish the edit", function(l) ops.finish(l.adapter) end },
   abort = { "abort the edit", function(l) ops.abort(l.adapter) end },
-  undo = { "undo the last operation (jj)", function(l) ops.undo(l.adapter) end },
+  undo = { "undo the last operation (jj: op log · git: branch reflog)", function(l) ops.undo(l.adapter) end },
+  describe = { "reword (git) · describe (jj) this commit", function(l) l:with(function(c) require("rift.rewrite").reword(l.adapter, c, l.win) end) end },
+  squash = { "squash into its parent, keeping the parent's message", function(l) l:with(function(c) require("rift.rewrite").squash(l.adapter, c) end) end },
+  drop = { "drop (git) · abandon (jj) this commit", function(l) l:with(function(c) require("rift.rewrite").drop(l.adapter, c) end) end },
+  rebase = { "rebase this and what's above it onto…", function(l) l:with(function(c) require("rift.rewrite").rebase(l.adapter, c) end) end },
+  bookmark = { "set a bookmark (jj) · new branch (git) here", function(l) l:with(function(c) require("rift.rewrite").bookmark(l.adapter, c) end) end },
+  split = { "split this change (jj): edit it, then S in status", function(l) l:with(function(c) require("rift.rewrite").split(l.adapter, c) end) end },
+  plan = { "reorder plan: reorder, drop and fold commits at once", function(l) require("rift.plan").open(l) end },
+  status = { "status view", function(l) require("rift").status({ adapter = l.adapter }) end },
   menu = { "all actions for this commit", function(l) l:menu() end },
   widen = { "this branch ⇄ all history", function(l) l:widen() end },
   revs = { "show another revset or range", function(l) l:ask_revs() end },
@@ -60,8 +68,9 @@ M.actions = {
 
 local HELP_GROUPS = {
   { "Commits", { "open", "edit", "new", "menu", "copy", "next", "prev" } },
+  { "Rewriting", { "describe", "squash", "drop", "rebase", "split", "plan", "bookmark" } },
   { "Editing", { "finish", "abort", "undo" } },
-  { "View", { "widen", "revs", "refresh", "close", "help" } },
+  { "View", { "widen", "revs", "status", "refresh", "close", "help" } },
 }
 
 function M.run(name)
@@ -675,6 +684,14 @@ function Log:commit_by_id(id)
   end
 end
 
+--- Run fn with the commit under the cursor.
+function Log:with(fn)
+  local c = self:selected()
+  if c then
+    fn(c)
+  end
+end
+
 function Log:edit()
   local c = self:selected()
   if not c then
@@ -770,11 +787,35 @@ function Log:menu()
       ops.abort(a)
     end)
   end
-  if a.kind == "jj" then
-    add("u", "undo the last operation", function()
-      ops.undo(a)
+  local rw = require("rift.rewrite")
+  add("d", a.kind == "jj" and "describe it" or "reword it", function()
+    rw.reword(a, c, self.win)
+  end)
+  if not c.base then
+    add("s", "squash it into its parent", function()
+      rw.squash(a, c)
+    end)
+    add("x", a.kind == "jj" and "abandon it" or "drop it", function()
+      rw.drop(a, c)
     end)
   end
+  add("r", "rebase " .. (a.kind == "jj" and "it and its descendants" or (c.base and "the branch" or "it and the commits above")) .. " onto…", function()
+    rw.rebase(a, c)
+  end)
+  if a.kind == "jj" and not c.immutable then
+    add("S", "split it", function()
+      rw.split(a, c)
+    end)
+  end
+  add("P", "reorder plan for the branch", function()
+    require("rift.plan").open(self)
+  end)
+  add("b", a.kind == "jj" and "set a bookmark here" or "new branch here", function()
+    rw.bookmark(a, c)
+  end)
+  add("u", a.kind == "jj" and "undo the last operation" or "undo the last change to the branch (reflog)", function()
+    ops.undo(a)
+  end)
   add("y", "copy " .. (a.kind == "jj" and "change id" or "commit id"), function()
     self:copy()
   end)
