@@ -284,4 +284,36 @@ return {
       H.contains(items, "main...feature")
     end,
   },
+  {
+    "<leader>b hides the panel from the panel too, and shows it again from the diff",
+    function()
+      local v = H.open(H.git_repo())
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("<leader>b")
+      H.eq(nil, v.wins.panel, "panel hidden")
+      H.eq(v.wins.right, api.nvim_get_current_win(), "cursor lands in the right diff window")
+      H.ok(vim.wo[v.wins.left].diff and vim.wo[v.wins.right].diff, "diff still showing")
+      H.keys("<leader>b")
+      H.ok(v.wins.panel and api.nvim_win_is_valid(v.wins.panel), "panel back")
+      H.eq(v.wins.right, api.nvim_get_current_win(), "cursor stays in the diff")
+    end,
+  },
+  {
+    "<leader>b keeps the panel when no file is open",
+    function()
+      local dir = H.tmpdir("clean")
+      H.sh(dir, "git init -q -b main && git config commit.gpgsign false")
+      H.write(dir, "README.md", "# clean\n")
+      H.sh(dir, "git add -A && git commit -qm init")
+      local v = H.status(dir)
+      H.eq({}, v.files, "nothing changed")
+      local panel = v.wins.panel
+      api.nvim_set_current_win(panel)
+      H.keys("<leader>b")
+      H.eq(panel, v.wins.panel, "panel stays")
+      H.ok(api.nvim_win_is_valid(panel), "panel window still open")
+      H.eq(panel, api.nvim_get_current_win(), "cursor stays in the panel")
+      H.contains(H.notes, "no file open, so the panel stays")
+    end,
+  },
 }
