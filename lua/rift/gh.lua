@@ -235,4 +235,35 @@ function M.pr(root, repo, number)
   }
 end
 
+--- Submit a review with its inline comments in one go.
+---@param review { event: string, body: string, commit: string, comments: table[] }
+function M.submit(root, repo, number, review)
+  local comments = {}
+  for _, c in ipairs(review.comments or {}) do
+    local item = { path = c.path, body = c.body, line = c.line, side = c.side }
+    if c.start_line and c.start_line ~= c.line then
+      item.start_line = c.start_line
+      item.start_side = c.side
+    end
+    comments[#comments + 1] = item
+  end
+  local body = { event = review.event, commit_id = review.commit, comments = comments }
+  if review.body and review.body ~= "" then
+    body.body = review.body
+  end
+  return M.api(root, repo, { "--method", "POST", ("repos/%s/pulls/%d/reviews"):format(repo.slug, number) }, body)
+end
+
+--- Reply to a thread (by its first comment's database id).
+function M.reply(root, repo, number, comment_db, text)
+  return M.api(root, repo, { "--method", "POST", ("repos/%s/pulls/%d/comments/%d/replies"):format(repo.slug, number, comment_db) }, { body = text })
+end
+
+local RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }"
+local UNRESOLVE = "mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }"
+
+function M.set_resolved(root, repo, thread_id, resolved)
+  return graphql(root, repo, resolved and RESOLVE or UNRESOLVE, { id = thread_id })
+end
+
 return M

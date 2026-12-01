@@ -1,5 +1,5 @@
--- PR review: open a GitHub PR in the compare view and see its review threads
--- inline, jumping from one to the next. GitHub is reached through the
+-- PR review: open a GitHub PR in the compare view, see review threads inline,
+-- comment, submit a review, reply and resolve. GitHub is reached through the
 -- gh CLI (see rift.gh), on the host the repo's own remote points at.
 --
 -- The PR is a spec like any other ({ kind = "range", left = base, right =
@@ -16,6 +16,9 @@ local M = {}
 
 local ns = api.nvim_create_namespace("rift_pr")
 M.ns = ns
+
+--- Unsent comment, reply and review text, kept when you cancel.
+M.drafts = {}
 
 --- The PR shown in view `v`, if any.
 function M.state(v)
@@ -171,7 +174,7 @@ function M.open(number, opts)
     if not base then
       return util.warn(cerr)
     end
-    local st = { git = git, repo = repo }
+    local st = { git = git, repo = repo, pending = {} }
     apply(st, p)
     st.base = base
     show(st, home)
@@ -298,15 +301,37 @@ local function thread_virt(t, width)
     }
     body_lines(lines, bar, "RiftPRThread", c.body, width)
   end
+  local km = config.options.keymaps.pr_diff or {}
+  local function key(action)
+    for lhs, a in pairs(km) do
+      if a == action then
+        return (lhs:gsub("^%a%s+", ""))
+      end
+    end
+  end
+  local foot = { { bar, "RiftPRThread" } }
+  for _, k in ipairs({ { "reply", "reply" }, { "resolve", "resolve" } }) do
+    local lhs = key(k[1])
+    if lhs then
+      vim.list_extend(foot, { { lhs, "RiftKey" }, { " " .. k[2] .. "  ", "RiftDim" } })
+    end
+  end
+  lines[#lines + 1] = foot
   return lines
 end
 
---- Whether a thread belongs on this file's `side` buffer.
+local function pending_virt(c, width)
+  local lines = { { { "  ┃ ", "RiftPRPending" }, { "pending", "RiftPRPending" }, { range_label(c) .. " · sent when you submit the review", "RiftDim" } } }
+  body_lines(lines, "  ┃ ", "RiftPRPending", c.body, width)
+  return lines
+end
+
+--- Whether a thread or pending comment belongs on this file's `side` buffer.
 local function shows(v, item, path, side)
   return item.path == path and item.side == side and item.line and (side == "RIGHT" or v.resolved.merge_base)
 end
 
---- Open threads, in the panel's file order.
+--- Open threads and pending comments, in the panel's file order.
 local function anchors(v, st)
   local pos = {}
   for i, idx in ipairs(v.order or {}) do
@@ -324,6 +349,9 @@ local function anchors(v, st)
       add(t)
     end
   end
+  for _, c in ipairs(st.pending) do
+    add(c)
+  end
   table.sort(out, function(a, b)
     if a.pos ~= b.pos then
       return a.pos < b.pos
@@ -336,11 +364,16 @@ local function anchors(v, st)
   return out
 end
 
---- Open (unresolved, current) threads on `path`.
+--- Open (unresolved, current) threads plus pending comments on `path`.
 function M.count(st, path)
   local n = 0
   for _, t in ipairs(st.threads or {}) do
     if t.path == path and not t.resolved and not t.outdated and t.line then
+      n = n + 1
+    end
+  end
+  for _, c in ipairs(st.pending) do
+    if c.path == path then
       n = n + 1
     end
   end
@@ -349,7 +382,7 @@ end
 
 local map_keys
 
---- Draw threads on the two diff buffers of file `f`.
+--- Draw threads and pending comments on the two diff buffers of file `f`.
 --- Called by the view each time it opens a file of a PR.
 function M.decorate(v, f, lbuf, rbuf)
   local st = M.state(v)
@@ -385,6 +418,11 @@ function M.decorate(v, f, lbuf, rbuf)
         place(buf, t, thread_virt(t, width), t.resolved and "✓" or "●", t.resolved and "RiftPRResolved" or "RiftPRThread")
       end
     end
+    for _, c in ipairs(st.pending) do
+      if shows(v, c, f.path, side) then
+        place(buf, c, pending_virt(c, width), "+", "RiftPRPending")
+      end
+    end
   end
   local jump = v.pr_jump
   if jump and jump.path == f.path then
@@ -413,17 +451,24 @@ local function reload(v, st)
     return false
   end
   if p.head ~= st.head then
-    local base, cerr = ensure_commits(st.git, st.repo, p)
-    if not base then
-      util.warn(cerr)
-      return false
+    if #st.pending > 0 then
+      local head = st.head
+      apply(st, p)
+      st.head = head
+      util.warn(("PR #%d has new commits: submit or drop your %d pending comments, then R to see them"):format(st.number, #st.pending))
+    else
+      local base, cerr = ensure_commits(st.git, st.repo, p)
+      if not base then
+        util.warn(cerr)
+        return false
+      end
+      apply(st, p)
+      st.base = base
+      local spec = v.spec
+      spec.left, spec.right = st.base, st.head
+      v:load(spec, { keep = true })
+      return true, true
     end
-    apply(st, p)
-    st.base = base
-    local spec = v.spec
-    spec.left, spec.right = st.base, st.head
-    v:load(spec, { keep = true })
-    return true, true
   else
     apply(st, p)
   end
@@ -444,10 +489,253 @@ function M.refresh(v)
   end)
 end
 
+-- The text editor (comments, replies, the review) ------------------------------------------
+
+local function close_composer(c)
+  if c.win and api.nvim_win_is_valid(c.win) then
+    pcall(api.nvim_win_close, c.win, true)
+  end
+  if c.buf and api.nvim_buf_is_valid(c.buf) then
+    pcall(api.nvim_buf_delete, c.buf, { force = true })
+  end
+  if M.composer == c then
+    M.composer = nil
+  end
+  if c.back and api.nvim_win_is_valid(c.back) then
+    api.nvim_set_current_win(c.back)
+  end
+end
+
+local function text_of(buf)
+  return (table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n"):gsub("^%s*\n", ""):gsub("%s+$", ""))
+end
+
+--- A markdown split at the bottom of the rift tab. <C-s> (or :w) sends, q
+--- cancels and keeps the draft.
+---@param opts { title: string, verb: string, key: string, initial?: string, allow_empty?: boolean,
+---  submit: fun(text: string): boolean } submit runs in a coroutine; true closes the editor.
+local function compose(v, opts)
+  if M.composer then
+    close_composer(M.composer)
+  end
+  local c = { back = api.nvim_get_current_win() }
+  local buf = api.nvim_create_buf(false, true)
+  c.buf = buf
+  vim.bo[buf].buftype = "acwrite"
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].swapfile = false
+  pcall(api.nvim_buf_set_name, buf, "rift://pr/" .. opts.key)
+  local initial = M.drafts[opts.key] or opts.initial or ""
+  api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(initial, "\n", { plain = true }))
+  vim.bo[buf].modified = false
+  pcall(function()
+    vim.bo[buf].filetype = "markdown"
+  end)
+  if v:valid() then
+    api.nvim_set_current_win(v.wins.right)
+  end
+  vim.cmd("botright 10split")
+  c.win = api.nvim_get_current_win()
+  api.nvim_win_set_buf(c.win, buf)
+  vim.wo[c.win].winfixheight = true
+  vim.wo[c.win].wrap = true
+  local function k(key, text)
+    return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
+  end
+  vim.wo[c.win].winbar = "%#RiftWinbarRev# " .. util.sl_escape(opts.title) .. " %#RiftWinbarSep#│ " .. k("<C-s>", opts.verb) .. "  " .. k("q", "cancel")
+  M.composer = c
+
+  local function submit()
+    if c.busy then
+      return
+    end
+    local text = text_of(buf)
+    if text == "" and not opts.allow_empty then
+      return util.warn("nothing written yet")
+    end
+    c.busy = true
+    util.spawn(function()
+      local ok = opts.submit(text)
+      c.busy = false
+      if ok then
+        M.drafts[opts.key] = nil
+        close_composer(c)
+      end
+    end)
+  end
+  c.submit = submit
+  local map = { buffer = buf, silent = true, nowait = true }
+  vim.keymap.set({ "n", "i" }, "<C-s>", function()
+    vim.cmd("stopinsert")
+    submit()
+  end, map)
+  vim.keymap.set("n", "q", function()
+    local text = text_of(buf)
+    if text ~= "" and text ~= (opts.initial or "") then
+      M.drafts[opts.key] = text
+      util.notify("draft kept: it comes back next time")
+    end
+    close_composer(c)
+  end, map)
+  api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = submit })
+  api.nvim_win_set_cursor(c.win, { 1, 0 })
+  if initial == "" then
+    vim.cmd("startinsert")
+  end
+  return c
+end
+
 -- Actions ------------------------------------------------------------------------------------
 
---- Go to the next (dir 1) or previous (-1) open thread, across files in
---- panel order.
+local function side_of(v, win)
+  return win == v.wins.left and "LEFT" or "RIGHT"
+end
+
+--- Lines GitHub takes comments on: the changed lines and the 3 around them.
+local function commentable(v, side, l1, l2)
+  local L = api.nvim_buf_get_lines(api.nvim_win_get_buf(v.wins.left), 0, -1, false)
+  local R = api.nvim_buf_get_lines(api.nvim_win_get_buf(v.wins.right), 0, -1, false)
+  for _, h in ipairs(require("rift.hunks").diff(L, R)) do
+    local s, n = h[1], h[2]
+    if side == "RIGHT" then
+      s, n = h[3], h[4]
+    end
+    local lo, hi = s - 3, s + math.max(n, 1) - 1 + 3
+    if l1 >= lo and l2 <= hi then
+      return true
+    end
+  end
+  return false
+end
+
+local function thread_at(v, st, side, line)
+  local f = v.files[v.current or 0]
+  if not f then
+    return
+  end
+  local best
+  for _, t in ipairs(st.threads or {}) do
+    if not t.outdated and shows(v, t, f.path, side) then
+      if t.line == line then
+        return t
+      end
+      if t.start_line and t.start_line <= line and line < t.line then
+        best = best or t
+      end
+    end
+  end
+  return best
+end
+
+local function cursor_sel(v)
+  local win = api.nvim_get_current_win()
+  if win ~= v.wins.left and win ~= v.wins.right then
+    return nil
+  end
+  local l = api.nvim_win_get_cursor(win)[1]
+  return { l1 = l, l2 = l, win = win }
+end
+
+local function comment(v, sel)
+  local st, why = reviewing(v)
+  if not st then
+    return util.warn(why)
+  end
+  sel = sel or cursor_sel(v)
+  if not sel then
+    return util.notify("put the cursor on a line of the diff to comment")
+  end
+  local f = v.files[v.current or 0]
+  local side = side_of(v, sel.win)
+  if side == "LEFT" and not v.resolved.merge_base then
+    return util.warn("comments on the left side need the merge base: press m to turn it back on")
+  end
+  if not commentable(v, side, sel.l1, sel.l2) then
+    return util.warn("GitHub only takes comments on changed lines and the 3 lines around them")
+  end
+  local existing
+  for i, c in ipairs(st.pending) do
+    if c.path == f.path and c.side == side and c.line == sel.l2 then
+      existing = i
+    end
+  end
+  local where = f.path .. ":" .. (sel.l1 ~= sel.l2 and (sel.l1 .. "–" .. sel.l2) or sel.l2)
+  compose(v, {
+    title = (existing and "edit comment · " or "comment · ") .. where,
+    verb = existing and "save (empty drops it)" or "add",
+    key = ("%s:%d:%s:%s:%d"):format(st.repo.slug, st.number, f.path, side, sel.l2),
+    initial = existing and st.pending[existing].body or nil,
+    allow_empty = existing ~= nil,
+    submit = function(text)
+      if existing and text == "" then
+        table.remove(st.pending, existing)
+      elseif existing then
+        st.pending[existing].body = text
+      else
+        st.pending[#st.pending + 1] = {
+          path = f.path,
+          side = side,
+          line = sel.l2,
+          start_line = sel.l1 ~= sel.l2 and sel.l1 or nil,
+          body = text,
+        }
+      end
+      M.redecorate(v)
+      return true
+    end,
+  })
+end
+
+local function reply(v)
+  local st, why = reviewing(v)
+  if not st then
+    return util.warn(why)
+  end
+  local sel = cursor_sel(v)
+  local t = sel and thread_at(v, st, side_of(v, sel.win), sel.l1)
+  if not t then
+    return util.notify("no review thread on this line: ]t goes to the next one")
+  end
+  local first = t.comments[1]
+  compose(v, {
+    title = "reply to " .. (first and first.author or "thread"),
+    verb = "reply",
+    key = st.repo.slug .. ":" .. st.number .. ":reply:" .. t.id,
+    submit = function(text)
+      local res, err = gh.reply(st.git.root, st.repo, st.number, first.db, text)
+      if not res then
+        util.warn("GitHub didn't take the reply: " .. err)
+        return false
+      end
+      reload(v, st)
+      util.notify("replied")
+      return true
+    end,
+  })
+end
+
+local function resolve(v)
+  local st, why = reviewing(v)
+  if not st then
+    return util.warn(why)
+  end
+  local sel = cursor_sel(v)
+  local t = sel and thread_at(v, st, side_of(v, sel.win), sel.l1)
+  if not t then
+    return util.notify("no review thread on this line: ]t goes to the next one")
+  end
+  util.spawn(function()
+    local res, err = gh.set_resolved(st.git.root, st.repo, t.id, not t.resolved)
+    if not res then
+      return util.warn(("couldn't %s the thread: %s"):format(t.resolved and "reopen" or "resolve", err))
+    end
+    reload(v, st)
+    util.notify(t.resolved and "thread reopened" or "thread resolved")
+  end)
+end
+
+--- Go to the next (dir 1) or previous (-1) open thread or pending comment,
+--- across files in panel order.
 function M.jump(v, dir)
   local st, why = reviewing(v)
   if not st then
@@ -495,6 +783,63 @@ function M.jump(v, dir)
   end
 end
 
+local EVENTS = {
+  { event = "COMMENT", label = "Comment", desc = "feedback without approving" },
+  { event = "APPROVE", label = "Approve", desc = "approve the changes" },
+  { event = "REQUEST_CHANGES", label = "Request changes", desc = "feedback that must be addressed" },
+}
+
+local function submit(v)
+  local st = M.state(v)
+  if not st then
+    return util.warn("not in a PR")
+  end
+  local n = #st.pending
+  local own = st.viewer and st.viewer == st.author
+  local items = {}
+  for _, e in ipairs(EVENTS) do
+    if e.event == "COMMENT" or not own then
+      items[#items + 1] = { chunks = { { e.label, "RiftStrong" }, { "  " .. e.desc, "RiftDim" } }, event = e }
+    end
+  end
+  local title = ("Submit review on #%d · %d pending comment%s"):format(st.number, n, n == 1 and "" or "s")
+  require("rift.picker").select(items, { title = title, preview = false }, function(item)
+    local e = item.event
+    compose(v, {
+      title = e.label .. " #" .. st.number .. (n > 0 and (" with " .. n .. " comment" .. (n == 1 and "" or "s")) or ""),
+      verb = "submit" .. (e.event ~= "REQUEST_CHANGES" and " (a message is optional)" or ""),
+      key = st.repo.slug .. ":" .. st.number .. ":review",
+      allow_empty = true,
+      submit = function(text)
+        if e.event == "REQUEST_CHANGES" and text == "" then
+          util.warn("say what should change: GitHub needs a message to request changes")
+          return false
+        end
+        if e.event == "COMMENT" and text == "" and #st.pending == 0 then
+          util.warn("nothing to submit: write a message, or add comments with c first")
+          return false
+        end
+        local res, err = gh.submit(st.git.root, st.repo, st.number, {
+          event = e.event,
+          body = text,
+          commit = st.head,
+          comments = st.pending,
+        })
+        if not res then
+          local n = #st.pending
+          util.warn("GitHub didn't take the review: " .. err .. (n > 0 and (" (your pending comment" .. (n == 1 and " is" or "s are") .. " kept)") or ""))
+          return false
+        end
+        local sent = #st.pending
+        st.pending = {}
+        reload(v, st)
+        util.notify(("review submitted: %s%s"):format(e.label:lower(), sent > 0 and (", " .. sent .. " comment" .. (sent == 1 and "" or "s")) or ""))
+        return true
+      end,
+    })
+  end)
+end
+
 local function browse(v)
   local st = M.state(v)
   if not (st and st.url) then
@@ -508,8 +853,12 @@ local function browse(v)
 end
 
 M.actions = {
+  comment = { "comment on the line (or selection); sent with the review", comment },
+  reply = { "reply to the thread on this line", reply },
+  resolve = { "resolve / reopen the thread on this line", resolve },
   next_thread = { "next open thread", function(v) M.jump(v, 1) end },
   prev_thread = { "previous open thread", function(v) M.jump(v, -1) end },
+  submit = { "submit the review: comment, approve or request changes", submit },
   browse = { "open the PR on GitHub", browse },
 }
 
@@ -590,6 +939,9 @@ function M.header(b, v)
   if outdated > 0 then
     part(outdated .. " outdated", "RiftDim")
   end
+  if #st.pending > 0 then
+    part("+ " .. #st.pending .. " pending", "RiftPRPending")
+  end
   b:add(line)
   if st.decision == "APPROVED" then
     b:add({ { " " }, { "✓ approved", "RiftAdded" } })
@@ -620,7 +972,7 @@ function M.winbar(v)
     end
     return fallback
   end
-  return " " .. table.concat({ k("?", "keys"), k(key("next_thread", "]t"), "threads") }, "  ")
+  return " " .. table.concat({ k("?", "keys"), k(key("next_thread", "]t"), "threads"), k(key("submit", "S"), "submit") }, "  ")
 end
 
 local function describe(name)
@@ -631,7 +983,7 @@ end
 function M.help_spec()
   return {
     groups = {
-      { "Review", { "next_thread", "prev_thread", "browse" } },
+      { "Review", { "comment", "reply", "resolve", "next_thread", "prev_thread", "submit", "browse" } },
       { "Files", { "select", "next_file", "prev_file", "toggle_tree", "goto_file", "copy_path" } },
       { "Revisions", { "next_commit", "prev_commit", "back", "toggle_merge_base", "history" } },
       { "View", { "refresh", "focus_panel", "close", "help" } },

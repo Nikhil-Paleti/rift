@@ -212,13 +212,19 @@ M.defaults = {
     pr = {
       ["]t"] = "next_thread",
       ["[t"] = "prev_thread",
+      ["S"] = "submit",
       ["gx"] = "browse",
     },
-    -- The diff windows of a PR: "<mode> <lhs>". ]c and [c stay Vim's next /
-    -- previous hunk.
+    -- The diff windows of a PR: "<mode> <lhs>", x = visual. ]c and [c stay
+    -- Vim's next / previous hunk.
     pr_diff = {
+      ["n c"] = "comment",
+      ["x c"] = "comment",
+      ["n r"] = "reply",
+      ["n R"] = "resolve",
       ["n ]t"] = "next_thread",
       ["n [t"] = "prev_thread",
+      ["n S"] = "submit",
     },
     -- Only on read-only revision buffers (never on your real files).
     scratch = {

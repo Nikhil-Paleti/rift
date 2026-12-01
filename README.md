@@ -73,7 +73,7 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:RiftLog [revs]` | the commit graph of this branch, or of a revset / range |
 | `:RiftBranches` | branches (jj: bookmarks) and remotes: push, fetch, pull |
 | `:RiftStash` | stashes (git) or the operation log (jj) |
-| `:RiftPR [n]` | a GitHub pull request and its review threads (no number: pick from the open ones) |
+| `:RiftPR [n]` | review a GitHub pull request (no number: pick from the open ones) |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -260,14 +260,22 @@ that host once:
 gh auth login --hostname github.example.com   # your company's GitHub host
 ```
 
+In the diff windows of a PR:
+
 | Key | Does |
 | --- | --- |
-| `]t` `[t` | next / previous open thread, across files (panel and diff) |
-| `gx` | open the PR in the browser (panel) |
-| `R` | fetch new commits and comments (panel) |
+| `c` | comment on the line, or on the selected lines in visual mode |
+| `r` | reply to the thread on this line |
+| `R` | resolve the thread (again to reopen it) |
+| `]t` `[t` | next / previous open thread, across files |
+| `S` | submit the review: approve, request changes or comment |
 
-Resolved threads fold to one line and outdated ones stay off the diff. `?`
-lists every key. Threads use `]t` because `]c` stays Vim's next hunk.
+In the panel: `]t` `[t`, `S`, `gx` (open the PR in the browser) and `R`
+(fetch new commits and comments). `?` lists them all.
+
+New comments stay pending until you submit, and go with the review in one go.
+GitHub only takes comments on changed lines and the 3 lines around them.
+Threads use `]t` because `]c` stays Vim's next hunk.
 
 ## Configuration
 
@@ -296,8 +304,8 @@ require("rift").setup({
     branches = { ["<CR>"] = "checkout", P = "push" --[[ … ]] },
     shelf = { a = "apply", r = "restore" --[[ … ]] },
     diff = { ["<Tab>"] = "next_file" --[[ … ]] },
-    pr = { ["]t"] = "next_thread", gx = "browse" --[[ … ]] },
-    pr_diff = { ["n ]t"] = "next_thread", ["n [t"] = "prev_thread" },
+    pr = { ["]t"] = "next_thread", S = "submit", gx = "browse" --[[ … ]] },
+    pr_diff = { ["n c"] = "comment", ["x c"] = "comment", ["n R"] = "resolve" --[[ … ]] },
   },
 })
 ```

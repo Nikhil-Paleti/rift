@@ -69,7 +69,19 @@ M.list = {
   copy_path = { "copy path", function(v) v:copy_path() end },
   focus_panel = { "focus the panel", function(v) v:focus_panel() end },
   toggle_panel = { "show / hide panel", function(v) v:toggle_panel() end },
-  close = { "close rift", function(v) v:close() end },
+  close = {
+    "close rift",
+    function(v)
+      local pr = require("rift.pr").state(v)
+      if pr and #pr.pending > 0 then
+        local n = #pr.pending
+        if not require("rift.ops").confirm(("Close and drop %d pending review comment%s?"):format(n, n == 1 and "" or "s")) then
+          return
+        end
+      end
+      v:close()
+    end,
+  },
   help = {
     "this help",
     function(v)

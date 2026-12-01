@@ -11,7 +11,12 @@ case "$*" in
 esac
 case "$*" in
   "repo view"*) cat "$d/repo.json" ;;
+  *ReviewThread*) cat "$d/resolve.json" ;;
   *graphql*) cat "$d/pr.json" ;;
+  *"/reviews"*)
+    if [ -f "$d/review-fail" ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+    echo '{"id": 1}' ;;
+  *"/replies"*) echo '{"id": 2}' ;;
   *"pulls?state=open"*) cat "$d/list.json" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -26,6 +31,7 @@ local function gh_dir()
   require("rift.config").options.pr.gh = d .. "/gh"
   require("rift.gh").repos = {}
   H.write(d, "repo.json", vim.json.encode({ nameWithOwner = "acme/widget", url = "https://ghe.example.com/acme/widget" }))
+  H.write(d, "resolve.json", '{"data": {"resolveReviewThread": {"thread": {"isResolved": true}}}}')
   return d
 end
 
@@ -152,6 +158,16 @@ local function choose(want, fn)
   return seen
 end
 
+--- Type `text` into the open comment editor and send it with <C-s>.
+local function write_and_send(text)
+  local c = require("rift.pr").composer
+  assert(c, "no comment editor open")
+  vim.cmd("stopinsert")
+  api.nvim_buf_set_lines(c.buf, 0, -1, false, vim.split(text, "\n"))
+  api.nvim_set_current_win(c.win)
+  H.keys("<C-s>")
+end
+
 local function reset_gh()
   require("rift.config").options.pr.gh = "gh"
   require("rift.gh").repos = {}
@@ -193,6 +209,7 @@ return {
       H.contains(text, "sign 3 ●")
       H.contains(text, "alice · ")
       H.contains(text, "Why 2 and not 3?")
+      H.contains(text, "r reply  R resolve")
       H.contains(text, "sign 1 ✓")
       H.contains(text, "✓ resolved · bob: nit")
       H.not_contains(text, "old", "outdated threads aren't drawn")
@@ -219,6 +236,137 @@ return {
       H.eq("src/app.lua", v.files[v.current].path, "wraps around")
       H.keys("[t")
       H.eq("src/new.lua", v.files[v.current].path)
+      reset_gh()
+    end,
+  },
+  {
+    "c adds a pending comment and S submits it with the review in one call",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 4, 0 })
+      H.keys("c")
+      write_and_send("Return a named constant here")
+      local st = v.spec.pr
+      H.eq(1, #st.pending)
+      H.eq({ path = "src/app.lua", side = "RIGHT", line = 4, body = "Return a named constant here" }, st.pending[1])
+      H.contains(virt_text(api.nvim_win_get_buf(v.wins.right)), "pending")
+      H.contains(H.panel_lines(v), "+ 1 pending")
+      H.not_contains(calls(d), "/reviews", "nothing sent before the review")
+      api.nvim_set_current_win(v.wins.right)
+      local seen = choose("Request changes", function()
+        H.keys("S")
+      end)
+      H.eq(3, #seen, "comment, approve and request changes on someone else's PR")
+      write_and_send("Please use a constant")
+      local log = calls(d)
+      H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/pulls/7/reviews --input -")
+      local body = vim.json.decode(log:match('\n({"[^\n]*"event"[^\n]*})'))
+      H.eq("REQUEST_CHANGES", body.event)
+      H.eq("Please use a constant", body.body)
+      H.eq(H.sh(dir, "git rev-parse feature"), body.commit_id)
+      H.eq({ { path = "src/app.lua", line = 4, side = "RIGHT", body = "Return a named constant here" } }, body.comments)
+      H.eq(0, #st.pending)
+      H.contains(H.notes, "review submitted: request changes, 1 comment")
+      reset_gh()
+    end,
+  },
+  {
+    "c in visual mode comments on the selected lines",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir, { threads = {} })
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 2, 0 })
+      H.keys("Vjc")
+      write_and_send("These two")
+      H.eq({ path = "src/app.lua", side = "RIGHT", line = 3, start_line = 2, body = "These two" }, v.spec.pr.pending[1])
+      reset_gh()
+    end,
+  },
+  {
+    "c says no on a line GitHub won't take a comment on",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir, { threads = {} })
+      local v = open_pr(dir, d)
+      open_file(v, "manual.md")
+      api.nvim_set_current_win(v.wins.right)
+      H.keys("c")
+      H.eq(nil, require("rift.pr").composer)
+      H.contains(H.notes, "GitHub only takes comments on changed lines")
+      reset_gh()
+    end,
+  },
+  {
+    "a review GitHub turns down keeps the pending comments",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir, { threads = {} })
+      H.write(d, "review-fail", "")
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
+      H.keys("c")
+      write_and_send("hmm")
+      choose("Approve", function()
+        H.keys("S")
+      end)
+      write_and_send("")
+      H.eq(1, #v.spec.pr.pending)
+      H.contains(H.notes, "GitHub didn't take the review: Validation Failed (HTTP 422) (your pending comment is kept)")
+      reset_gh()
+    end,
+  },
+  {
+    "on your own PR the review can only comment",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir, { viewer = "alice", author = "alice" })
+      local v = open_pr(dir, d)
+      api.nvim_set_current_win(v.wins.panel)
+      local seen = choose("nothing", function()
+        H.keys("S")
+      end)
+      H.eq(1, #seen)
+      H.contains(seen[1], "Comment")
+      reset_gh()
+    end,
+  },
+  {
+    "r replies to the thread on the line and R resolves it",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
+      H.keys("r")
+      write_and_send("Because the spec says 2")
+      local log = calls(d)
+      H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/pulls/7/comments/101/replies --input -")
+      H.contains(log, '{"body":"Because the spec says 2"}')
+      -- GitHub now has T1 resolved: the redraw shows it folded.
+      write_pr(d, dir, {
+        threads = {
+          thread("T1", { path = "src/app.lua", line = 3, resolved = true, comments = { comment("C1", 101, "alice", "Why 2 and not 3?") } }),
+        },
+      })
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
+      H.keys("R")
+      log = calls(d)
+      H.contains(log, "resolveReviewThread")
+      H.contains(log, "id=T1")
+      H.contains(H.notes, "thread resolved")
+      H.contains(virt_text(api.nvim_win_get_buf(v.wins.right)), "✓ resolved · alice")
       reset_gh()
     end,
   },
@@ -275,7 +423,8 @@ return {
       local lines = require("rift.help").lines(require("rift.pr").help_spec())
       H.contains(lines, "Review")
       H.contains(lines, "]t")
-      H.contains(lines, "next open thread")
+      H.contains(lines, "comment on the line (or selection); sent with the review")
+      H.contains(lines, "resolve / reopen the thread on this line")
       api.nvim_set_current_win(v.wins.panel)
       H.keys("1")
       H.eq("status", v.mode)

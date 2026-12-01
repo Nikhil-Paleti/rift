@@ -47,6 +47,7 @@ local links = {
   RiftPRThread = "DiagnosticInfo",
   RiftPRAuthor = "Identifier",
   RiftPRBody = "Normal",
+  RiftPRPending = "DiagnosticWarn",
   RiftPRResolved = "Comment",
 }
 
