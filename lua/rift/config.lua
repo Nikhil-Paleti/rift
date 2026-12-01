@@ -29,6 +29,12 @@ M.defaults = {
   log_limit = 300, -- most commits listed when widened to all history
   history_limit = 500, -- most commits in a widened file history
   max_file_size = 4 * 1024 * 1024, -- bigger files show a placeholder instead of content
+  -- PR review (:RiftPR) through the GitHub CLI. The host comes from the
+  -- repo's remote, so GitHub Enterprise repos use their own server.
+  pr = {
+    gh = "gh", -- the gh executable
+    remote = nil, -- git remote to fetch PR commits from (default: the one gh's repo points at)
+  },
   icons = {
     -- nil: use mini.icons / nvim-web-devicons when installed
     files = nil,
@@ -201,6 +207,24 @@ M.defaults = {
       ["R"] = "refresh",
       ["q"] = "close",
       ["?"] = "help",
+    },
+    -- A PR's panel (:RiftPR). These win over the panel keys there.
+    pr = {
+      ["]t"] = "next_thread",
+      ["[t"] = "prev_thread",
+      ["S"] = "submit",
+      ["gx"] = "browse",
+    },
+    -- The diff windows of a PR: "<mode> <lhs>", x = visual. ]c and [c stay
+    -- Vim's next / previous hunk.
+    pr_diff = {
+      ["n c"] = "comment",
+      ["x c"] = "comment",
+      ["n r"] = "reply",
+      ["n R"] = "resolve",
+      ["n ]t"] = "next_thread",
+      ["n [t"] = "prev_thread",
+      ["n S"] = "submit",
     },
     -- Only on read-only revision buffers (never on your real files).
     scratch = {

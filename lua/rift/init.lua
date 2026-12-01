@@ -145,6 +145,15 @@ function M.history(path, opts)
   return view
 end
 
+--- Review a GitHub PR: number (or "#12") opens it, nothing lists the open
+--- PRs to pick from. Talks to GitHub through `gh`, on the repo's own host.
+---@param number? integer|string
+---@param opts? { adapter?: table }
+function M.pr(number, opts)
+  ensure_setup()
+  return require("rift.pr").open(number, opts)
+end
+
 --- The revision picker. Reuses the rift view in this tab, if any.
 function M.pick(opts)
   ensure_setup()

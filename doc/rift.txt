@@ -24,6 +24,8 @@ COMMANDS                                                    *rift-commands*
 :RiftBranches        Branches (jj: bookmarks) and remotes. See |rift-branches|.
 :RiftStash           Stashes (git) or the operation log (jj). See
                      |rift-stash|.
+:RiftPR [n]          Review GitHub pull request {n}, or pick one of the
+                     open ones. See |rift-pr|.
 :RiftClose           Close the rift tab.
 
 LUA                                                              *rift-lua*
@@ -36,6 +38,7 @@ require("rift").pick()              Same as :RiftPick
 require("rift").branches()          Same as :RiftBranches
 require("rift").stash()             Same as :RiftStash
 require("rift").history(path)       Same as :RiftHistory
+require("rift").pr(number)          Same as :RiftPR
 require("rift").close()
 require("rift").toggle()
 require("rift").action(name)        Run a named action in the current view.
@@ -178,6 +181,25 @@ STASH                                                          *rift-stash*
 jj needs no stash, so view 4 is the operation log: the pane shows what each
 operation changed, `r` restores the repo to one (asks; `u` undoes it) and
 `u` undoes the last operation.
+
+PR REVIEW                                                        *rift-pr*
+
+:RiftPR opens a pull request in the compare view against its base, with
+review threads under their lines. It uses the GitHub CLI (`gh`): the host
+comes from the repo's remote, so GitHub Enterprise works once you run
+`gh auth login --hostname <host>`. PR commits are fetched into
+refs/rift/pr/ when they're missing. jj repos need to be colocated.
+
+In the diff windows:
+  c       comment on the line (visual: on the selected lines)
+  r       reply to the thread on this line
+  R       resolve the thread, or reopen it
+  ]t [t   next / previous open thread, across files
+  S       submit the review: approve, request changes or comment
+
+In the panel: ]t [t, S, gx (open in the browser), R (fetch new commits and
+comments). Comments stay pending until S sends them with the review. Keys
+live in `keymaps.pr` and `keymaps.pr_diff`.
 
 HIGHLIGHTS                                                *rift-highlights*
 
