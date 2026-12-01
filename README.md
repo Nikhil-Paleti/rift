@@ -286,6 +286,9 @@ to standard groups by default, so you can override any of them.
 
 The tests build real temporary git and jj repos and drive rift headlessly.
 
+CI runs the whole suite on Ubuntu on every push and pull request, with
+stable Neovim and the latest jj, and fails if any test is skipped.
+
 ## Status
 
 Everything in the lazygit-replacement design is built: status, staging and
