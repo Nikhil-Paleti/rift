@@ -12,13 +12,13 @@ esac
 case "$*" in
   "repo view"*) cat "$d/repo.json" ;;
   *ReviewThread*) cat "$d/resolve.json" ;;
+  *PRSearch*) cat "$d/list.json" ;;
   *graphql*) cat "$d/pr.json" ;;
   *"/reviews"*)
     if [ -f "$d/review-fail" ]; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
     echo '{"id": 1}' ;;
   *"/replies"*) echo '{"id": 2}' ;;
   *"/issues/"*"/comments"*) echo '{"id": 3}' ;;
-  *"pulls?state=open"*) cat "$d/list.json" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 ]]
@@ -34,6 +34,21 @@ local function gh_dir()
   H.write(d, "repo.json", vim.json.encode({ nameWithOwner = "acme/widget", url = "https://ghe.example.com/acme/widget" }))
   H.write(d, "resolve.json", '{"data": {"resolveReviewThread": {"thread": {"isResolved": true}}}}')
   return d
+end
+
+--- list.json: what the PR search answers, as GitHub's GraphQL search does.
+local function write_list(d, prs, total)
+  local nodes = {}
+  for _, p in ipairs(prs) do
+    nodes[#nodes + 1] = vim.tbl_extend("keep", p, {
+      isDraft = false,
+      state = "OPEN",
+      body = "",
+      updatedAt = "2026-11-30T10:00:00Z",
+      reviewDecision = vim.NIL,
+    })
+  end
+  H.write(d, "list.json", vim.json.encode({ data = { search = { issueCount = total or #nodes, nodes = nodes } } }))
 end
 
 local function comment(id, db, author, body)
@@ -200,6 +215,7 @@ local function reset_gh()
   require("rift.config").options.pr.gh = "gh"
   require("rift.gh").repos = {}
   vim.env.RIFT_GH_DIR = nil
+  require("rift.config").options.pr.limit = 50
 end
 
 return {
@@ -403,10 +419,10 @@ return {
     function()
       local dir, d = H.git_repo(), gh_dir()
       write_pr(d, dir)
-      H.write(d, "list.json", vim.json.encode({
-        { number = 7, title = "Make run return 2", user = { login = "alice" }, head = { ref = "feature" }, base = { ref = "main" }, draft = false, body = "" },
-        { number = 5, title = "Docs", user = { login = "bob" }, head = { ref = "docs" }, base = { ref = "main" }, draft = true, body = "" },
-      }))
+      write_list(d, {
+        { number = 7, title = "Make run return 2", author = { login = "alice" }, headRefName = "feature", baseRefName = "main" },
+        { number = 5, title = "Docs", author = { login = "bob" }, headRefName = "docs", baseRefName = "main", isDraft = true },
+      })
       vim.cmd("cd " .. vim.fn.fnameescape(dir))
       local seen = choose("#7", function()
         vim.cmd("RiftPR")
@@ -416,8 +432,36 @@ return {
       H.eq(2, #seen)
       H.contains(seen[2], "Docs")
       H.contains(seen[2], "draft")
-      H.contains(calls(d), "repos/acme/widget/pulls?state=open&per_page=100")
+      -- GitHub filters and sorts: one search, never the whole PR list.
+      H.contains(calls(d), "q=repo:acme/widget is:pr is:open sort:updated-desc")
+      H.contains(calls(d), "first=50")
       H.ok(H.view() and H.view().spec.pr, "picking opened the PR")
+      reset_gh()
+    end,
+  },
+  {
+    "the PR search is one capped GitHub query, read into rows",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_list(d, {
+        { number = 9, title = "Merged one", author = { login = "nikhil" }, headRefName = "a", baseRefName = "main", state = "MERGED", reviewDecision = "APPROVED" },
+        { number = 8, title = "Needs work", author = vim.NIL, headRefName = "b", baseRefName = "main", reviewDecision = "CHANGES_REQUESTED" },
+        { title = "an issue the search let through" },
+      }, 120)
+      require("rift.config").options.pr.limit = 500
+      local repo = { host = "ghe.example.com", owner = "acme", name = "widget", slug = "acme/widget" }
+      local got, total
+      require("rift.util").spawn(function()
+        got, total = require("rift.gh").search(dir, repo, "  author:@me   is:closed ")
+      end)
+      H.settle()
+      H.eq(2, #got)
+      H.eq(120, total)
+      H.eq({ 9, "merged", "approved", "nikhil" }, { got[1].number, got[1].state, got[1].review, got[1].author })
+      H.eq({ 8, "open", "changes", "ghost" }, { got[2].number, got[2].state, got[2].review, got[2].author })
+      H.contains(calls(d), "--hostname ghe.example.com graphql")
+      H.contains(calls(d), "q=repo:acme/widget is:pr author:@me is:closed sort:updated-desc")
+      H.contains(calls(d), "first=100") -- GitHub's most per page
       reset_gh()
     end,
   },

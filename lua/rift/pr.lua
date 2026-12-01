@@ -181,9 +181,9 @@ function M.open(number, opts)
   end)
 end
 
---- The open PRs, newest first, in the picker.
+--- The open PRs, most recently updated first, in the picker.
 function M.pick(home, git, repo)
-  local list, err = gh.list(git.root, repo)
+  local list, err = gh.search(git.root, repo, "is:open")
   if not list then
     return util.warn(err)
   end

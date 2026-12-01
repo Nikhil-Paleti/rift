@@ -142,25 +142,55 @@ local function graphql(root, repo, query, vars)
 end
 M.graphql = graphql
 
---- Open PRs, newest first: { number, title, author, head_ref, base_ref, draft, body }.
-function M.list(root, repo)
-  local data, err = M.api(root, repo, { ("repos/%s/pulls?state=open&per_page=100"):format(repo.slug) })
+local SEARCH_QUERY = [[
+query PRSearch($q: String!, $first: Int!) {
+  search(query: $q, type: ISSUE, first: $first) {
+    issueCount
+    nodes {
+      ... on PullRequest {
+        number title isDraft state body updatedAt
+        author { login }
+        headRefName baseRefName reviewDecision
+      }
+    }
+  }
+}]]
+
+local REVIEW = { APPROVED = "approved", CHANGES_REQUESTED = "changes", REVIEW_REQUIRED = "review" }
+
+--- PRs matching a GitHub search, most recently updated first. `q` is any
+--- GitHub search (`is:open author:@me`, `review-requested:@me`, `label:x`,
+--- plain words ...); the repo, `is:pr` and the sort are added here. GitHub
+--- does the filtering, so this is one request however many PRs the repo has.
+---@return table? prs { number, title, author, head_ref, base_ref, draft, state, review, updated_at, body }
+---@return string|integer err_or_total total matches on success
+function M.search(root, repo, q, limit)
+  local query = ("repo:%s is:pr %s sort:updated-desc"):format(repo.slug, vim.trim(q or ""))
+  query = query:gsub("%s+", " ")
+  limit = math.max(1, math.min(100, limit or (config.options.pr or {}).limit or 50))
+  local data, err = graphql(root, repo, SEARCH_QUERY, { q = query, first = limit })
   if not data then
     return nil, err
   end
+  local search = data.search or {}
   local out = {}
-  for _, p in ipairs(data) do
-    out[#out + 1] = {
-      number = p.number,
-      title = p.title or "",
-      author = p.user and p.user.login or "",
-      head_ref = p.head and p.head.ref or "",
-      base_ref = p.base and p.base.ref or "",
-      draft = p.draft == true,
-      body = p.body or "",
-    }
+  for _, p in ipairs(search.nodes or {}) do
+    if p.number then -- issues come back as empty nodes
+      out[#out + 1] = {
+        number = p.number,
+        title = p.title or "",
+        author = p.author and p.author.login or "ghost",
+        head_ref = p.headRefName or "",
+        base_ref = p.baseRefName or "",
+        draft = p.isDraft == true,
+        state = (p.state or "OPEN"):lower(),
+        review = REVIEW[p.reviewDecision or ""],
+        updated_at = p.updatedAt,
+        body = p.body or "",
+      }
+    end
   end
-  return out
+  return out, search.issueCount or #out
 end
 
 local PR_QUERY = [[

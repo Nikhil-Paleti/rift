@@ -34,6 +34,7 @@ M.defaults = {
   pr = {
     gh = "gh", -- the gh executable
     remote = nil, -- git remote to fetch PR commits from (default: the one gh's repo points at)
+    limit = 50, -- most PRs one list or search asks GitHub for (up to 100)
   },
   icons = {
     -- nil: use mini.icons / nvim-web-devicons when installed

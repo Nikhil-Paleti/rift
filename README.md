@@ -308,7 +308,7 @@ require("rift").setup({
   log_limit = 300,       -- used when widened to all history
   history_limit = 500,
   max_file_size = 4 * 1024 * 1024,
-  pr = { gh = "gh", remote = nil },  -- gh binary; remote to fetch PRs from (default: the one gh uses)
+  pr = { gh = "gh", remote = nil, limit = 50 },  -- gh binary; remote to fetch PRs from (default: the one gh uses); most PRs per list
   keymaps = {
     panel = { ["<CR>"] = "select", q = "close" --[[ … ]] },
     status = { s = "stage", c = "commit" --[[ … ]] },
