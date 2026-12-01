@@ -78,6 +78,26 @@ keys are "<mode> <lhs>", like "x s".
 The commit editor opens in a split: `:w` or `<C-s>` commits, `q` cancels and
 keeps a draft, `<C-a>` switches a commit to an amend.
 
+CONFLICTS                                                  *rift-conflicts*
+
+A conflicted file opens in three panes: ours | the result (your file,
+editable) | theirs. The side panes are worked out from the markers, so the
+rest of the file folds away. In the result pane or the panel:
+
+  co  take ours (jj: side #1) for the conflict the result cursor is on
+  ct  take theirs (jj: side #2)
+  cb  take both, ours first
+  c0  take neither
+  ]x  next conflict, then the next conflicted file;  [x  previous
+  gr  mark the file resolved. git: git add (asks when markers are left);
+      once none is left a rebase continues, or `c` commits a merge.
+      jj: saves the file and checks jj sees it resolved.
+
+git merge, diff3 and zdiff3 markers and jj's diff, snapshot and git
+markers are understood. In jj, `X` on a conflicted commit in the graph
+starts a new change on top of it and opens the status view; `s` then
+squashes the fix in. Remap in `keymaps.conflict`.
+
 GRAPH                                                          *rift-graph*
 
 :RiftLog draws the branch from its merge base up. The cursor previews a
@@ -91,6 +111,7 @@ commit; `<CR>` opens its diff. On a commit:
   r   rebase it and what's above it onto a ref you pick
   b   new branch (git) / set a bookmark (jj) here
   S   jj: split it (edit it, then select lines and press S in status)
+  X   jj: resolve this commit's conflicts in a new change on top
   P   the reorder plan: one line per commit, newest first; move lines and
       start them with pick, drop or fixup, then :w applies it all
   u   undo (jj: the last operation, or a whole plan · git: the branch's

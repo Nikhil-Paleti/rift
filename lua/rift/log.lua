@@ -54,6 +54,7 @@ M.actions = {
   bookmark = { "set a bookmark (jj) · new branch (git) here", function(l) l:with(function(c) require("rift.rewrite").bookmark(l.adapter, c) end) end },
   split = { "split this change (jj): edit it, then S in status", function(l) l:with(function(c) require("rift.rewrite").split(l.adapter, c) end) end },
   plan = { "reorder plan: reorder, drop and fold commits at once", function(l) require("rift.plan").open(l) end },
+  resolve = { "resolve this commit's conflicts (jj: in a new change on top)", function(l) l:resolve() end },
   status = { "status view", function(l) require("rift.screen").go("status", l.adapter) end },
   branches = { "branches and remotes", function(l) require("rift.screen").go("branches", l.adapter) end },
   shelf = { "stash (git) · op log (jj)", function(l) require("rift.screen").go("shelf", l.adapter) end },
@@ -72,7 +73,7 @@ M.actions = {
 local HELP_GROUPS = {
   { "Commits", { "open", "edit", "new", "menu", "copy", "next", "prev" } },
   { "Rewriting", { "describe", "squash", "drop", "rebase", "split", "plan", "bookmark" } },
-  { "Editing", { "finish", "abort", "undo" } },
+  { "Editing", { "finish", "abort", "resolve", "undo" } },
   { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "close", "help" } },
 }
 
@@ -715,6 +716,36 @@ function Log:new_change()
   end
 end
 
+--- X: resolve the conflicts of the commit under the cursor. jj: if it isn't @,
+--- start a new change on top of it (jj materializes the conflict there), then
+--- open the status view on it; s squashes the fix back in.
+function Log:resolve()
+  local c = self:selected()
+  if not c then
+    return
+  end
+  local a = self.adapter
+  if a.kind ~= "jj" then
+    return require("rift.screen").go("status", a)
+  end
+  if not c.conflict then
+    return util.notify(c.short .. " has no conflicts")
+  end
+  util.spawn(function()
+    if not c.wc then
+      local res = a:run({ "new", c.id }, true)
+      if res.code ~= 0 then
+        return util.warn("couldn't start a change on " .. c.short .. ": " .. util.first_line(res.stderr))
+      end
+      util.notify(("resolving %s in a new change on top · fix the files, then s squashes the fix into it"):format(c.short))
+    end
+    ops.refresh_all()
+    vim.schedule(function()
+      require("rift.screen").go("status", a)
+    end)
+  end)
+end
+
 function Log:copy()
   local c = self:selected()
   if not c then
@@ -783,6 +814,11 @@ function Log:menu()
     add("n", "new change on top", function()
       ops.new(a, c)
     end)
+    if c.conflict then
+      add("X", "resolve its conflicts", function()
+        self:resolve()
+      end)
+    end
   end
   if self.state then
     add("C", "finish the edit", function()

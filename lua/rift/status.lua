@@ -138,6 +138,7 @@ local JJ_T = table.concat({
   'parents.map(|c| c.commit_id()).join(" ")',
   'if(empty, "1", "")',
   'if(immutable, "1", "")',
+  'if(conflict, "1", "")',
 }, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
 
 local function jj_commit(a, rev)
@@ -154,6 +155,7 @@ local function jj_commit(a, rev)
     parents = vim.split(f[5] or "", " ", { trimempty = true }),
     empty = f[6] == "1",
     immutable = f[7] == "1",
+    conflict = f[8] == "1",
   }
 end
 
@@ -273,6 +275,11 @@ function M.load(view, opts)
         files[#files + 1] = f
       end
     end
+    for _, f in ipairs(files) do
+      if f.section == "conflicts" then
+        f.conflicts = require("rift.conflict").count_file(util.join(a.root, f.path))
+      end
+    end
     view.files = files
     M.compute_order(view)
     local target
@@ -379,6 +386,12 @@ function M.render_panel(b, view)
         vim.list_extend(line, { { "  " }, { p.bookmarks, "RiftTag" } })
       end
       b:add(line)
+      if p.conflict and not wc.conflict then
+        b:add({ { " " }, { "✕ ", "RiftStatusX" }, { "@- has conflicts", "RiftStrong" }, { " · s squashes a fix in", "RiftDim" } })
+      end
+    end
+    if wc.conflict then
+      b:add({ { " " }, { "✕ ", "RiftStatusX" }, { "@ has conflicts", "RiftStrong" }, { " · ]x to the first", "RiftDim" } })
     end
   end
   local st = info.state
@@ -410,7 +423,12 @@ function M.render_panel(b, view)
       if open then
         for idx, f in ipairs(view.files) do
           if f.section == sec.name then
-            b:add(file_row(view, idx), { kind = "file", idx = idx }, { right = panel.counts(f) })
+            local right = panel.counts(f)
+            if f.section == "conflicts" then
+              local n = f.conflicts or 0
+              right = { { n > 0 and (n .. (n == 1 and " conflict " or " conflicts ")) or "resolved · gr ", n > 0 and "RiftStatusX" or "RiftDim" } }
+            end
+            b:add(file_row(view, idx), { kind = "file", idx = idx }, { right = right })
           end
         end
       end
@@ -490,6 +508,10 @@ function M.open_file(view, idx, opts)
   end
   view.current = idx
   view:render()
+  if f.section == "conflicts" then
+    view.open_token = {}
+    return require("rift.conflict").open(view, f, opts)
+  end
   local token = {}
   view.open_token = token
   util.spawn(function()
@@ -658,6 +680,9 @@ local function git_stage(view, sel)
       return after(view)
     end
     local f, section = selected_file(view)
+    if f and f.section == "conflicts" and not section then
+      return require("rift.conflict").mark_resolved(view, f.path)
+    end
     local list
     if section then
       list = section == "staged" and {} or files_in(view, section)
@@ -1093,9 +1118,25 @@ M.actions = {
   status = { "status", function(view) M.load(view) end },
 }
 
+-- Conflicts: the result-pane keys, plus gr / ]x from the panel.
+for name, def in pairs(require("rift.conflict").actions) do
+  M.actions[name] = def
+end
+M.actions.mark_resolved = {
+  "mark the conflicted file resolved (git add · jj: check it)",
+  function(view)
+    local f = selected_file(view)
+    if not (f and f.section == "conflicts") then
+      return util.notify("gr marks a conflicted file resolved")
+    end
+    require("rift.conflict").mark_resolved(view, f.path)
+  end,
+}
+
 M.HELP_GROUPS = {
   { "Changes", { "stage", "unstage", "stage_all", "unstage_all", "move", "discard" } },
   { "Commits", { "commit", "amend", "describe", "new", "finish", "abort", "stash" } },
+  { "Conflicts", { "ours", "theirs", "both", "none", "next_conflict", "prev_conflict", "mark_resolved" } },
   { "Remotes", { "push", "fetch" } },
   { "View", { "select", "collapse", "next_file", "prev_file", "history", "log", "branches", "shelf", "pick", "refresh", "close", "help" } },
 }
@@ -1109,7 +1150,7 @@ function M.help(view)
   local jj = view.adapter.kind == "jj"
   require("rift.help").open(nil, {
     groups = M.HELP_GROUPS,
-    scopes = { "status", "panel" },
+    scopes = { "status", "conflict", "panel" },
     describe = describe,
     extra = {
       { "v s", jj and "squash the selected lines into @-" or "stage the selected lines" },

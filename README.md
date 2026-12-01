@@ -22,6 +22,10 @@ history) opens in the same screen: a file panel, the old side, and your side.
   track, and push / fetch / pull menus whose output lands in a pane beside it.
 - Stashes for git and the operation log for jj (`4`, or `:RiftStash`): apply,
   pop and drop a stash, or restore the repo to any jj operation.
+- Conflicts open in three panes: ours, the result (your file, editable) and
+  theirs. `co` `ct` `cb` `c0` take a side per conflict, `]x` moves on, `gr` marks
+  the file resolved, and resolving the last one continues a git rebase. jj
+  conflicts work the same, on `@` or any conflicted change (`X` in the graph).
 - `1` `2` `3` `4` move between status, graph, branches and stash from any of them.
 - Everything runs async through `vim.system`, so big repos never block the editor.
   Push and fetch run in the background with a spinner.
@@ -90,6 +94,9 @@ In the status view (`:Rift`, `?` shows them all):
 | `z` | stash everything, untracked files too | |
 | `P` | push menu (with fetch and pull) | push menu (with fetch) |
 | `F` | fetch and pull menu | fetch |
+| `co` `ct` `cb` `c0` | on a conflicted file: take ours, theirs, both or neither | take side #1, side #2, both or neither |
+| `]x` `[x` | next / previous conflict, then the next conflicted file | same |
+| `gr` | mark the file resolved (`git add`); the last one continues a rebase | check jj sees it resolved (it saves the file) |
 | `<CR>` on a section | fold / unfold it | |
 | `1` `2` `3` `4` | status / graph / branches / stash | status / graph / bookmarks / op log |
 
@@ -99,6 +106,18 @@ In its diff windows, select lines and press `s` (stage or squash), `u`
 changed block the whole hunk moves; inside a block of added or removed lines,
 only the lines you selected do. In the commit editor, `:w` or `<C-s>` commits,
 `q` cancels and keeps a draft, and `<C-a>` switches to amend.
+
+A conflicted file opens in three panes: ours on the left, the result in the
+middle (your real file, so you can also just edit it), theirs on the right.
+Both side panes are worked out from the markers, so everything but the
+conflicts folds away and a conflict you settle stops being highlighted.
+`co` `ct` `cb` `c0` work in the result pane or from the panel and act on the
+conflict the result pane's cursor is on. git's merge, diff3 and zdiff3 markers
+and jj's diff, snapshot and git markers are all understood.
+
+In jj, a conflict can sit on any change. `X` on a conflicted commit in the
+graph starts a new change on top of it and opens the status view there; fix
+the files, `gr`, then `s` squashes the fix into the conflicted change.
 
 In the branches view (`:RiftBranches` or `3`):
 
@@ -164,6 +183,7 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `S` | jj: split it (makes it `@` and opens the status view) |
 | `P` | the reorder plan for the whole branch |
 | `n` | jj: new change on top of this one |
+| `X` | jj: resolve this commit's conflicts in a new change on top |
 | `u` | undo: jj's last operation (a whole plan at once), or git's last change to the branch from its reflog, after asking |
 | `J` `K` | next / previous commit |
 | `W` | this branch ⇄ all history |
@@ -202,6 +222,7 @@ require("rift").setup({
     panel = { ["<CR>"] = "select", q = "close" --[[ … ]] },
     status = { s = "stage", c = "commit" --[[ … ]] },
     status_diff = { ["x s"] = "stage", ["n <leader>s"] = "stage" --[[ "<mode> <lhs>" ]] },
+    conflict = { co = "ours", ct = "theirs", ["]x"] = "next_conflict", gr = "mark_resolved" --[[ … ]] },
     log = { e = "edit", P = "plan" --[[ … ]] },
     branches = { ["<CR>"] = "checkout", P = "push" --[[ … ]] },
     shelf = { a = "apply", r = "restore" --[[ … ]] },
@@ -222,6 +243,9 @@ to standard groups by default, so you can override any of them.
 
 The tests build real temporary git and jj repos and drive rift headlessly.
 
-## Roadmap
+## Status
 
-The last piece of the lazygit replacement: conflict resolution in three panes.
+Everything in the lazygit-replacement design is built: status, staging and
+the commit editor, the graph with commit actions and the reorder plan,
+branches with push, fetch and pull, stashes and the jj op log, and conflict
+resolution.

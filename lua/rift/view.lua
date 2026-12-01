@@ -260,6 +260,10 @@ function View:install_autocmds()
       if self.closing or self.cleaned or self.toggling_panel then
         return
       end
+      if win == self.wins.theirs then
+        self.wins.theirs = nil
+        return
+      end
       if win == self.wins.left or win == self.wins.right then
         vim.schedule(function()
           self:close()
@@ -346,6 +350,25 @@ function View:rev_buf(id, path)
   map_diff_keys(self, buf, false)
   self.cache[key] = buf
   self.scratch_bufs[#self.scratch_bufs + 1] = buf
+  return buf
+end
+
+--- A read-only buffer of `lines` that rift keeps up to date (conflict sides).
+--- One per `name`; reused, with its contents replaced.
+function View:text_buf(name, path, lines)
+  self.text_bufs = self.text_bufs or {}
+  local buf = self.text_bufs[name]
+  if not (buf and api.nvim_buf_is_valid(buf)) then
+    buf = scratch("rift://" .. name)
+    set_filetype(buf, path)
+    map_diff_keys(self, buf, false)
+    self.text_bufs[name] = buf
+    self.scratch_bufs[#self.scratch_bufs + 1] = buf
+  end
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
   return buf
 end
 
@@ -469,8 +492,83 @@ local function winbar(rev, path, badge, active)
   return s
 end
 
+--- Close the third (theirs) window of the conflict layout, if it's open.
+function View:close_theirs()
+  local T = self.wins.theirs
+  self.wins.theirs = nil
+  if T and api.nvim_win_is_valid(T) then
+    pcall(api.nvim_win_call, T, function()
+      vim.cmd("diffoff")
+    end)
+    pcall(api.nvim_win_close, T, true)
+    self:fix_widths()
+  end
+end
+
+--- Even out the diff windows, keeping the panel's width.
+function View:fix_widths()
+  local P = self.wins.panel
+  api.nvim_win_call(self.wins.right, function()
+    vim.cmd("wincmd =")
+  end)
+  if P and api.nvim_win_is_valid(P) then
+    api.nvim_win_set_width(P, config.options.panel.width)
+  end
+end
+
+--- Three panes for a conflicted file: ours | the result (your file) | theirs.
+--- Returns true when the same buffers were already showing (opts.preserve).
+function View:set_merge(obuf, rbuf, tbuf, obar, rbar, tbar, opts)
+  opts = opts or {}
+  local L, R, T = self.wins.left, self.wins.right, self.wins.theirs
+  local function bars()
+    vim.wo[L].winbar = obar
+    vim.wo[R].winbar = rbar
+    vim.wo[T].winbar = tbar
+  end
+  if T and api.nvim_win_is_valid(T) and opts.preserve and api.nvim_win_get_buf(L) == obuf and api.nvim_win_get_buf(R) == rbuf and api.nvim_win_get_buf(T) == tbuf then
+    bars()
+    api.nvim_win_call(R, function()
+      vim.cmd("diffupdate")
+    end)
+    return true
+  end
+  for _, w in ipairs({ L, R, T }) do
+    if w and api.nvim_win_is_valid(w) then
+      api.nvim_win_call(w, function()
+        vim.cmd("diffoff")
+      end)
+    end
+  end
+  if not (T and api.nvim_win_is_valid(T)) then
+    T = api.nvim_open_win(tbuf, false, { split = "right", win = R })
+    self.wins.theirs = T
+    self:fix_widths()
+  else
+    api.nvim_win_set_buf(T, tbuf)
+  end
+  api.nvim_win_set_buf(L, obuf)
+  api.nvim_win_set_buf(R, rbuf)
+  bars()
+  for _, w in ipairs({ L, R, T }) do
+    api.nvim_win_call(w, function()
+      vim.cmd("diffthis")
+    end)
+    set_wo(w, { foldlevel = 0 })
+  end
+  pcall(vim.cmd, "syncbind")
+  if config.options.focus == "diff" and not opts.no_focus then
+    api.nvim_set_current_win(R)
+  end
+  return false
+end
+
 function View:set_diff(lbuf, rbuf, lbar, rbar, opts)
   opts = opts or {}
+  if self.wins.theirs then
+    self:close_theirs()
+    opts = vim.tbl_extend("force", opts, { preserve = false })
+  end
   local L, R = self.wins.left, self.wins.right
   local cur_l, cur_r = api.nvim_win_get_buf(L), api.nvim_win_get_buf(R)
   local same = cur_l == lbuf and cur_r == rbuf

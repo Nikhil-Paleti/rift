@@ -94,6 +94,14 @@ M.defaults = {
       ["z"] = "stash", -- git: stash everything, untracked files too
       ["P"] = "push", -- push menu, with fetch and pull
       ["F"] = "fetch", -- fetch and pull menu
+      -- Conflicts work from the panel too, on the conflict the result pane is on.
+      ["co"] = "ours",
+      ["ct"] = "theirs",
+      ["cb"] = "both",
+      ["c0"] = "none",
+      ["]x"] = "next_conflict",
+      ["[x"] = "prev_conflict",
+      ["gr"] = "mark_resolved",
     },
     -- In the diff windows of the status view: "<mode> <lhs>". x = visual.
     status_diff = {
@@ -106,6 +114,17 @@ M.defaults = {
       ["n <leader>u"] = "unstage",
       ["n <leader>x"] = "discard",
     },
+    -- On a conflicted file in the status view (the result pane, your file).
+    -- Outside a conflict these keys do what Vim does.
+    conflict = {
+      ["co"] = "ours",
+      ["ct"] = "theirs",
+      ["cb"] = "both",
+      ["c0"] = "none",
+      ["]x"] = "next_conflict",
+      ["[x"] = "prev_conflict",
+      ["gr"] = "mark_resolved",
+    },
     -- The commit graph (:RiftLog).
     log = {
       ["<CR>"] = "open",
@@ -115,6 +134,7 @@ M.defaults = {
       ["3"] = "branches",
       ["4"] = "shelf",
       ["F"] = "fetch",
+      ["X"] = "resolve", -- jj: start a change on a conflicted commit to fix it
       ["e"] = "edit",
       ["d"] = "describe",
       ["s"] = "squash",

@@ -40,6 +40,10 @@ local links = {
   RiftTagRemote = "DiagnosticInfo",
   RiftTagTag = "DiagnosticWarn",
   RiftBase = "DiagnosticHint",
+  RiftConflictMarker = "DiffText",
+  RiftConflictOurs = "DiffAdd",
+  RiftConflictTheirs = "DiffChange",
+  RiftConflictBase = "DiffDelete",
 }
 
 local function get(name)
