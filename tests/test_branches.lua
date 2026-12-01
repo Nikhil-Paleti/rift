@@ -26,6 +26,40 @@ local function entries(dir)
   return require("rift.output").list(dir)
 end
 
+--- Add `n` remote branches origin/user/topic-1 … topic-n (and origin/zeta-special)
+--- straight into the ref store, like a monorepo remote nobody checked out.
+local function many_remote(dir, n)
+  local base = git(dir, "rev-parse main")
+  local lines = {}
+  for i = 1, n do
+    lines[#lines + 1] = ("create refs/remotes/origin/user/topic-%d %s"):format(i, base)
+  end
+  lines[#lines + 1] = "create refs/remotes/origin/zeta-special " .. base
+  local f = assert(io.open(dir .. "/.refs-in", "w"))
+  f:write(table.concat(lines, "\n") .. "\n")
+  f:close()
+  git(dir, "update-ref --stdin < .refs-in && rm .refs-in && git pack-refs --all")
+end
+
+--- Record every command the adapter runs.
+local function record(s)
+  local calls = {}
+  local real = s.adapter.run
+  s.adapter.run = function(self, args, ...)
+    calls[#calls + 1] = table.concat(args, " ")
+    return real(self, args, ...)
+  end
+  return calls
+end
+
+local function search(s, q)
+  vim.api.nvim_set_current_win(s.win)
+  H.input(q, function()
+    H.keys("/")
+  end)
+  return H.screen_lines(s)
+end
+
 local cases = {
   {
     "git: lists local and remote branches with tracking and ahead counts",
@@ -102,6 +136,10 @@ local cases = {
       local dir = H.git_repo()
       git(dir, "branch -q -D main && git update-ref refs/remotes/origin/release HEAD~1")
       local s = H.screen(dir)
+      -- Not one of yours, so it shows once all remote branches do.
+      H.not_contains(H.screen_lines(s), "origin/release")
+      H.screen_goto(s, "Show all remote")
+      H.keys("<CR>")
       H.screen_goto(s, "⇡ origin/release")
       H.keys("<CR>")
       H.eq("release", git(dir, "branch --show-current"))
@@ -237,6 +275,97 @@ local cases = {
     end,
   },
   {
+    "git: many remote branches: only yours load, Show all remote adds the rest by name, / searches them",
+    function()
+      local dir = H.git_repo()
+      many_remote(dir, 3000)
+      local s = H.screen(dir)
+      local lines = H.screen_lines(s)
+      H.contains(lines, "Remote origin 2")
+      H.contains(lines, "⇡ origin/main  trunk")
+      H.contains(lines, "⇡ origin/feature  ← feature")
+      H.contains(lines, "Show all remote")
+      H.not_contains(lines, "topic-")
+      -- No command reads the commits of every remote branch.
+      local calls = record(s)
+      s:refresh()
+      H.settle()
+      for _, c in ipairs(calls) do
+        H.ok(not (c:find("subject", 1, true) and c:find("refs/remotes$")), "read every remote commit: " .. c)
+      end
+      -- Before expanding, / only searches what's shown.
+      lines = search(s, "zeta")
+      H.contains(lines, "/ zeta")
+      H.contains(lines, "Nothing you have matches")
+      H.contains(lines, "Show all remote")
+      -- Expand: every remote branch by name, a page at a time.
+      H.screen_goto(s, "Show all remote")
+      H.keys("<CR>")
+      lines = H.screen_lines(s)
+      H.contains(lines, "⇡ origin/zeta-special")
+      H.not_contains(lines, "Show all remote")
+      H.not_contains(lines, "topic-")
+      for _, c in ipairs(calls) do
+        H.ok(not (c:find("subject", 1, true) and c:find("refs/remotes$")), "read every remote commit: " .. c)
+      end
+      -- The search now covers every remote branch.
+      H.keys("<Esc>")
+      lines = H.screen_lines(s)
+      H.contains(lines, "Remote origin 3003")
+      H.contains(lines, "Show more")
+      H.ok(#lines < 150, "rendered a page, not every branch: " .. #lines)
+      lines = search(s, "topic-2999")
+      H.contains(lines, "⇡ origin/user/topic-2999")
+      H.contains(lines, "Remote origin 1")
+      H.not_contains(lines, "topic-2998")
+      H.not_contains(lines, "⎇ feature")
+      -- Words narrow it down in any order.
+      lines = search(s, "299 user")
+      H.contains(lines, "Remote origin 13")
+      -- The pane shows a names-only branch's commits.
+      lines = search(s, "topic-2999")
+      H.screen_goto(s, "⇡ origin/user/topic-2999")
+      H.contains(H.side_lines(s), "main-2")
+      H.keys("<Esc>")
+      H.not_contains(H.screen_lines(s), "/ topic")
+      -- Show more adds the next page under the cursor.
+      local before = #H.screen_lines(s)
+      H.screen_goto(s, "Show more")
+      H.keys("<CR>")
+      H.ok(#H.screen_lines(s) > before + 400, "Show more added a page")
+      H.eq("remote", s:item_at().ref.kind)
+      -- W goes back to just yours.
+      H.keys("W")
+      lines = H.screen_lines(s)
+      H.contains(lines, "Remote origin 2")
+      H.contains(lines, "Show all remote")
+      H.not_contains(lines, "zeta")
+    end,
+  },
+  {
+    "git: t on a branch with no upstream offers every remote branch, same name first",
+    function()
+      local dir = H.git_repo()
+      many_remote(dir, 50)
+      git(dir, "update-ref refs/remotes/origin/spike main && git branch spike main")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ spike")
+      local picker = require("rift.picker")
+      local real = picker.select
+      local seen
+      picker.select = function(items, _, cb)
+        seen = items
+        cb(items[1])
+      end
+      local ok, err = pcall(H.keys, "t")
+      picker.select = real
+      assert(ok, err)
+      H.ok(seen and #seen >= 53, "offered every remote branch")
+      H.eq("origin/spike", seen[1].ref.name)
+      H.eq("origin/spike", git(dir, "rev-parse --abbrev-ref spike@{upstream}"))
+    end,
+  },
+  {
     "jj: lists bookmarks, tracks, pushes and fetches",
     function()
       local dir = H.jj_repo()
@@ -286,6 +415,35 @@ local cases = {
       end)
       H.contains(asked[1], "Delete bookmark topic?")
       H.not_contains(H.screen_lines(s), "⎇ topic")
+    end,
+  },
+  {
+    "jj: only your bookmarks load; Show all remote and / reach every remote bookmark",
+    function()
+      local dir = H.jj_repo()
+      H.bare_remote(dir, true)
+      many_remote(dir, 500)
+      jj(dir, "git import")
+      local s = H.screen(dir)
+      local lines = H.screen_lines(s)
+      H.contains(lines, "Bookmarks 2")
+      H.contains(lines, "Show all remote")
+      H.not_contains(lines, "topic-")
+      lines = search(s, "zeta")
+      H.contains(lines, "Nothing you have matches")
+      H.screen_goto(s, "Show all remote")
+      H.keys("<CR>")
+      lines = H.screen_lines(s)
+      H.contains(lines, "⇡ zeta-special@origin  not tracked")
+      H.not_contains(lines, "topic-")
+      H.keys("<Esc>")
+      H.contains(H.screen_lines(s), "Remote origin 501")
+      search(s, "topic-77")
+      H.screen_goto(s, "⇡ user/topic-77@origin")
+      -- Names only: the commit is looked up when it's needed.
+      H.contains(H.side_lines(s), "main-2")
+      H.keys("<CR>")
+      H.eq(jj(dir, "log --no-graph -r main -T commit_id"), jj(dir, "log --no-graph -r @- -T commit_id"))
     end,
   },
   {

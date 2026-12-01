@@ -149,9 +149,12 @@ falls back to loading rift from its own repo. Closing the last rift view quits.
 
 BRANCHES                                                    *rift-branches*
 
-:RiftBranches (or `3`) lists Local and Remote branches (jj: Bookmarks and
-remote bookmarks) with their upstream and ↑ahead ↓behind, newest first. The
-right pane shows the selected branch's latest commits and the output log.
+:RiftBranches (or `3`) lists your Local branches (jj: Bookmarks) with their
+upstream and ↑ahead ↓behind, newest first, then the remote branches they
+track and trunk. Other remote branches load only on "Show all remote" (or
+`W`), by name only, so a remote with tens of thousands of branches stays
+fast. The right pane shows the selected branch's latest commits and the
+output log.
 
   <CR>  git: switch to it (asks to carry clashing changes over with a stash)
         jj: start a new change on it
@@ -166,7 +169,8 @@ right pane shows the selected branch's latest commits and the output log.
   F     fetch all remotes; git also pulls (rebase or fast-forward only)
   d     diff your work against it
   O     the output pane; <CR> there shows a command's full output
-  W     every remote branch (100 per remote otherwise)
+  W     show all remote branches, by name only; again for just yours
+  /     search the list (every remote branch once they show); <Esc> clears
 
 Pushes and fetches run in the background with GIT_TERMINAL_PROMPT=0, so
 they fail instead of waiting for a password: set up a credential helper or
