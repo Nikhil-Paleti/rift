@@ -1439,15 +1439,23 @@ function M.winbar(v)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
   end
   local km = config.options.keymaps.pr or {}
+  local diff = config.options.keymaps.pr_diff or {}
   local function key(action, fallback)
     for lhs, a in pairs(km) do
       if a == action then
         return lhs
       end
     end
+    -- Diff-only keys (like c) are "n <lhs>" there.
+    for mode_lhs, a in pairs(diff) do
+      local mode, lhs = mode_lhs:match("^(%a)%s+(.+)$")
+      if mode == "n" and a == action then
+        return lhs
+      end
+    end
     return fallback
   end
-  return " " .. table.concat({ k("?", "keys"), k(key("next_thread", "]t"), "threads"), k(key("conversation", "C"), "conversation"), k(key("submit", "S"), "submit") }, "  ")
+  return " " .. table.concat({ k("?", "keys"), k(key("comment", "c"), "comment"), k(key("next_thread", "]t"), "threads"), k(key("conversation", "C"), "conversation"), k(key("submit", "S"), "submit") }, "  ")
 end
 
 local function describe(name)

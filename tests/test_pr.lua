@@ -279,6 +279,9 @@ return {
       H.contains(panel, "● 2 open")
       H.contains(panel, "✓ 1 resolved")
       H.contains(panel, "1 outdated")
+      -- The bar names c, so you know how to start a comment.
+      local bar = require("rift.pr").winbar(v):gsub("%%#%w+#", "")
+      H.contains(bar, "? keys  c comment  ]t threads  C conversation  S submit")
       local log = calls(d)
       H.contains(log, "CALL repo view --json nameWithOwner,url")
       H.contains(log, "CALL api --hostname ghe.example.com graphql")
