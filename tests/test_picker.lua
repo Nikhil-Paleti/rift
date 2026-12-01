@@ -67,7 +67,8 @@ return {
   {
     "pick a branch, then a single commit from inside the view",
     function()
-      run(H.git_repo(), { "Compare with branch", "main", "One commit", "f2" }, function(seen)
+      -- " f2 " with spaces: a bare "f2" can also match a commit's short hash.
+      run(H.git_repo(), { "Compare with branch", "main", "One commit", " f2 " }, function(seen)
         local v = H.open(vim.fn.getcwd())
         api.nvim_set_current_win(v.wins.panel)
         H.keys("p")
@@ -83,7 +84,7 @@ return {
   {
     "a commit range spans oldest to newest",
     function()
-      run(H.git_repo(), { "Commit range", "f1", "f2" }, function(seen)
+      run(H.git_repo(), { "Commit range", " f1 ", " f2 " }, function(seen)
         vim.cmd("RiftPick")
         H.settle()
         H.contains(seen[2].prompt, "oldest")
