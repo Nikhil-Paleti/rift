@@ -44,6 +44,10 @@ local links = {
   RiftConflictOurs = "DiffAdd",
   RiftConflictTheirs = "DiffChange",
   RiftConflictBase = "DiffDelete",
+  RiftPRThread = "DiagnosticInfo",
+  RiftPRAuthor = "Identifier",
+  RiftPRBody = "Normal",
+  RiftPRResolved = "Comment",
 }
 
 local function get(name)

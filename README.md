@@ -73,6 +73,7 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:RiftLog [revs]` | the commit graph of this branch, or of a revset / range |
 | `:RiftBranches` | branches (jj: bookmarks) and remotes: push, fetch, pull |
 | `:RiftStash` | stashes (git) or the operation log (jj) |
+| `:RiftPR [n]` | a GitHub pull request and its review threads (no number: pick from the open ones) |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -244,6 +245,30 @@ In the diff windows: `<Tab>`, `<S-Tab>`, `]r`, `[r`, `<leader>e` (focus panel),
 `<leader>b` (show / hide panel), `<leader>p` (pick), `g?` (help). Your own
 buffer-local mappings on those keys come back when rift closes.
 
+## PR review
+
+`:RiftPR` lists the repo's open pull requests. Pick one and it opens in the
+compare view against its base, with review threads drawn under their lines.
+It works in git repos and colocated jj repos.
+
+It talks to GitHub through the [GitHub CLI](https://cli.github.com) (`gh`), so
+there's nothing new to sign in to. The server comes from the repo's own remote,
+so a GitHub Enterprise repo only ever talks to its own host. Sign `gh` in to
+that host once:
+
+```sh
+gh auth login --hostname github.example.com   # your company's GitHub host
+```
+
+| Key | Does |
+| --- | --- |
+| `]t` `[t` | next / previous open thread, across files (panel and diff) |
+| `gx` | open the PR in the browser (panel) |
+| `R` | fetch new commits and comments (panel) |
+
+Resolved threads fold to one line and outdated ones stay off the diff. `?`
+lists every key. Threads use `]t` because `]c` stays Vim's next hunk.
+
 ## Configuration
 
 Defaults:
@@ -261,6 +286,7 @@ require("rift").setup({
   log_limit = 300,       -- used when widened to all history
   history_limit = 500,
   max_file_size = 4 * 1024 * 1024,
+  pr = { gh = "gh", remote = nil },  -- gh binary; remote to fetch PRs from (default: the one gh uses)
   keymaps = {
     panel = { ["<CR>"] = "select", q = "close" --[[ … ]] },
     status = { s = "stage", c = "commit" --[[ … ]] },
@@ -270,6 +296,8 @@ require("rift").setup({
     branches = { ["<CR>"] = "checkout", P = "push" --[[ … ]] },
     shelf = { a = "apply", r = "restore" --[[ … ]] },
     diff = { ["<Tab>"] = "next_file" --[[ … ]] },
+    pr = { ["]t"] = "next_thread", gx = "browse" --[[ … ]] },
+    pr_diff = { ["n ]t"] = "next_thread", ["n [t"] = "prev_thread" },
   },
 })
 ```

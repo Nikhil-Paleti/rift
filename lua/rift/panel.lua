@@ -195,9 +195,32 @@ local function dots(n, i)
   return out
 end
 
+local function totals(b, view)
+  if view.files and #view.files > 0 then
+    local add, rem = 0, 0
+    for _, f in ipairs(view.files) do
+      add = add + (f.added or 0)
+      rem = rem + (f.removed or 0)
+    end
+    local line = { { " " }, { #view.files .. (#view.files == 1 and " file" or " files"), "RiftDim" } }
+    if add > 0 then
+      vim.list_extend(line, { { "  " }, { "+" .. add, "RiftAdded" } })
+    end
+    if rem > 0 then
+      vim.list_extend(line, { { " " }, { "−" .. rem, "RiftRemoved" } })
+    end
+    b:add(line)
+  end
+  b:blank()
+end
+
 local function header_compare(b, view)
   local r = view.resolved
   local a = view.adapter
+  if require("rift.pr").state(view) and not (view.steps and view.steps.index) then
+    require("rift.pr").header(b, view)
+    return totals(b, view)
+  end
   brand(b, view, a.name)
   local steps = view.steps
   if steps and steps.index then
@@ -224,22 +247,17 @@ local function header_compare(b, view)
       b:add({ { " " }, { r.commit.author .. " · " .. (r.commit.date or ""), "RiftDim" } })
     end
   end
-  if view.files and #view.files > 0 then
-    local add, rem = 0, 0
-    for _, f in ipairs(view.files) do
-      add = add + (f.added or 0)
-      rem = rem + (f.removed or 0)
-    end
-    local line = { { " " }, { #view.files .. (#view.files == 1 and " file" or " files"), "RiftDim" } }
-    if add > 0 then
-      vim.list_extend(line, { { "  " }, { "+" .. add, "RiftAdded" } })
-    end
-    if rem > 0 then
-      vim.list_extend(line, { { " " }, { "−" .. rem, "RiftRemoved" } })
-    end
-    b:add(line)
+  totals(b, view)
+end
+
+--- A file row's right side: open review threads in a PR, then +/- counts.
+local function row_right(view, f)
+  local right = counts(f)
+  local badge = view.spec and view.spec.pr and require("rift.pr").badge(view, f)
+  if badge then
+    table.insert(right, 1, badge)
   end
-  b:blank()
+  return right
 end
 
 local function render_files(b, view)
@@ -261,7 +279,7 @@ local function render_files(b, view)
       local f = files[idx]
       local dir = util.dirname(f.path)
       local chunks = file_chunks(view, idx, " ", { dir = dir ~= "" and (dir .. "/") or nil, base = util.basename(f.path) })
-      b:add(chunks, { kind = "file", idx = idx }, { right = counts(f) })
+      b:add(chunks, { kind = "file", idx = idx }, { right = row_right(view, f) })
     end
     return
   end
@@ -285,7 +303,7 @@ local function render_files(b, view)
       b:add(
         file_chunks(view, idx, indent, { base = util.basename(view.files[idx].path) }),
         { kind = "file", idx = idx, depth = depth },
-        { right = counts(view.files[idx]) }
+        { right = row_right(view, view.files[idx]) }
       )
     end
   end
@@ -382,6 +400,9 @@ local function panel_winbar(view)
   end
   if view.mode == "history" then
     return " " .. table.concat({ k("?", "keys"), k("O", "whole commit"), k("]r", "older") }, "  ")
+  end
+  if require("rift.pr").state(view) then
+    return require("rift.pr").winbar(view)
   end
   return " " .. table.concat({ k("?", "keys"), k("p", "pick"), k("m", "base"), k("]r", "commits") }, "  ")
 end

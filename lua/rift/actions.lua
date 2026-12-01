@@ -7,6 +7,15 @@ local function view()
   return require("rift.view").get()
 end
 
+--- Your own adapter (jj in a jj repo), also while a PR is showing.
+local function home(v)
+  return require("rift.pr").home(v)
+end
+
+local function leave_pr(v)
+  require("rift.pr").leave(v)
+end
+
 M.list = {
   select = { "open file / fold folder", function(v) v:select() end },
   collapse = { "fold folder", function(v) v:collapse() end },
@@ -17,7 +26,13 @@ M.list = {
   next_commit = { "step to newer commit", function(v) v:step(1) end },
   prev_commit = { "step to older commit", function(v) v:step(-1) end },
   back = { "back to the whole range", function(v) v:back() end },
-  pick = { "pick what to compare", function(v) require("rift.picker").open(v) end },
+  pick = {
+    "pick what to compare",
+    function(v)
+      leave_pr(v)
+      require("rift.picker").open(v)
+    end,
+  },
   toggle_merge_base = { "merge base ⇄ direct diff", function(v) v:toggle_merge_base() end },
   toggle_tree = { "tree or flat list", function(v) v:toggle_tree() end },
   history = {
@@ -31,11 +46,25 @@ M.list = {
   },
   open_commit = { "open whole commit", function(v) v:open_commit() end },
   widen = { "file history: all ⇄ this branch", function(v) v:widen() end },
-  log = { "commit graph of this branch", function(v) require("rift.screen").go("log", v.adapter) end },
-  branches = { "branches and remotes", function(v) require("rift.screen").go("branches", v.adapter) end },
-  shelf = { "stash (git) · op log (jj)", function(v) require("rift.screen").go("shelf", v.adapter) end },
-  status = { "status: stage, squash, commit", function(v) require("rift.status").load(v) end },
-  refresh = { "refresh", function(v) v:refresh() end },
+  log = { "commit graph of this branch", function(v) require("rift.screen").go("log", home(v)) end },
+  branches = { "branches and remotes", function(v) require("rift.screen").go("branches", home(v)) end },
+  shelf = { "stash (git) · op log (jj)", function(v) require("rift.screen").go("shelf", home(v)) end },
+  status = {
+    "status: stage, squash, commit",
+    function(v)
+      leave_pr(v)
+      require("rift.status").load(v)
+    end,
+  },
+  refresh = {
+    "refresh",
+    function(v)
+      if require("rift.pr").state(v) then
+        return require("rift.pr").refresh(v)
+      end
+      v:refresh()
+    end,
+  },
   goto_file = { "edit file in your last tab", function(v) v:goto_file() end },
   copy_path = { "copy path", function(v) v:copy_path() end },
   focus_panel = { "focus the panel", function(v) v:focus_panel() end },
@@ -46,6 +75,9 @@ M.list = {
     function(v)
       if v.mode == "status" then
         return require("rift.status").help(v)
+      end
+      if require("rift.pr").state(v) then
+        return require("rift.pr").help(v)
       end
       require("rift.help").open(v)
     end,

@@ -1,0 +1,238 @@
+-- GitHub through the gh CLI, for PR review. Nothing here signs in or keeps a
+-- token: gh does that. The host always comes from the repo itself (gh reads
+-- the remote), so a GitHub Enterprise repo talks to its own server and a
+-- github.com repo to github.com. Every call runs inside a coroutine.
+local util = require("rift.util")
+local config = require("rift.config")
+
+local M = {}
+
+--- Repo info by repo root: { host, owner, name, slug, url, remote }.
+M.repos = {}
+
+local function gh_bin()
+  return (config.options.pr or {}).gh or "gh"
+end
+
+local function err_of(res)
+  local msg = util.first_line(res.stderr ~= "" and res.stderr or res.stdout)
+  return (msg:gsub("^gh: ", ""):gsub("^error: ", ""))
+end
+
+--- Run gh in `root`. Returns stdout, or nil and an error message.
+function M.run(root, args, stdin)
+  local bin = gh_bin()
+  if vim.fn.executable(bin) ~= 1 then
+    return nil, "PR review needs the GitHub CLI (`gh`) on your PATH"
+  end
+  local cmd = { bin }
+  vim.list_extend(cmd, args)
+  local res = util.system(cmd, { cwd = root, stdin = stdin, env = { GH_PROMPT_DISABLED = "1", NO_COLOR = "1" } })
+  if res.code ~= 0 then
+    return nil, err_of(res)
+  end
+  return res.stdout
+end
+
+local function decode(out)
+  local ok, data = pcall(vim.json.decode, out, { luanil = { object = true, array = true } })
+  if not ok then
+    return nil, "gh returned something that isn't JSON"
+  end
+  return data
+end
+
+--- `https://host/owner/name` -> host.
+local function host_of(url)
+  return url and url:match("^%a+://([^/]+)/")
+end
+M._host_of = host_of
+
+--- The git remote whose URL points at owner/name (case-insensitive), so PR
+--- heads are fetched from the same repo gh talks to.
+local function remote_for(git, slug)
+  local pref = (config.options.pr or {}).remote
+  if pref then
+    return pref
+  end
+  local res = git:run({ "remote", "-v" })
+  local want = slug:lower()
+  local first
+  for _, line in ipairs(util.lines(res.stdout)) do
+    local name, url = line:match("^(%S+)%s+(%S+)")
+    if name then
+      first = first or name
+      local path = url:lower():gsub("%.git$", ""):gsub("/+$", "")
+      if path:sub(-#want - 1) == "/" .. want or path:sub(-#want - 1) == ":" .. want then
+        return name
+      end
+    end
+  end
+  for _, line in ipairs(util.lines(res.stdout)) do
+    if line:match("^origin%s") then
+      return "origin"
+    end
+  end
+  return first or "origin"
+end
+
+--- Which GitHub repo this checkout is, as gh sees it (gh picks the remote and
+--- knows which hosts you're signed in to). Cached per repo root.
+---@param git table a git adapter for the repo
+---@return table? repo, string? err
+function M.repo(git)
+  local root = git.root
+  if M.repos[root] then
+    return M.repos[root]
+  end
+  local out, err = M.run(root, { "repo", "view", "--json", "nameWithOwner,url" })
+  if not out then
+    return nil, err
+  end
+  local data, derr = decode(out)
+  if not data then
+    return nil, derr
+  end
+  local host = host_of(data.url)
+  local owner, name = (data.nameWithOwner or ""):match("^([^/]+)/(.+)$")
+  if not (host and owner) then
+    return nil, "gh couldn't tell which GitHub repo this is"
+  end
+  local repo = { host = host, owner = owner, name = name, slug = owner .. "/" .. name, url = data.url }
+  repo.remote = remote_for(git, repo.slug)
+  M.repos[root] = repo
+  return repo
+end
+
+--- gh api against the repo's own host.
+---@param repo table from M.repo
+---@param args string[] arguments after `gh api --hostname <host>`
+---@param body? table JSON request body (sent on stdin)
+function M.api(root, repo, args, body)
+  local cmd = { "api", "--hostname", repo.host }
+  vim.list_extend(cmd, args)
+  local stdin
+  if body then
+    vim.list_extend(cmd, { "--input", "-" })
+    stdin = vim.json.encode(body)
+  end
+  local out, err = M.run(root, cmd, stdin)
+  if not out then
+    return nil, err
+  end
+  if vim.trim(out) == "" then
+    return {}
+  end
+  return decode(out)
+end
+
+local function graphql(root, repo, query, vars)
+  local args = { "graphql", "-f", "query=" .. query }
+  for k, v in pairs(vars or {}) do
+    vim.list_extend(args, { type(v) == "number" and "-F" or "-f", k .. "=" .. tostring(v) })
+  end
+  local data, err = M.api(root, repo, args)
+  if not data then
+    return nil, err
+  end
+  if data.errors and data.errors[1] then
+    return nil, data.errors[1].message or "GitHub returned an error"
+  end
+  return data.data
+end
+M.graphql = graphql
+
+--- Open PRs, newest first: { number, title, author, head_ref, base_ref, draft, body }.
+function M.list(root, repo)
+  local data, err = M.api(root, repo, { ("repos/%s/pulls?state=open&per_page=100"):format(repo.slug) })
+  if not data then
+    return nil, err
+  end
+  local out = {}
+  for _, p in ipairs(data) do
+    out[#out + 1] = {
+      number = p.number,
+      title = p.title or "",
+      author = p.user and p.user.login or "",
+      head_ref = p.head and p.head.ref or "",
+      base_ref = p.base and p.base.ref or "",
+      draft = p.draft == true,
+      body = p.body or "",
+    }
+  end
+  return out
+end
+
+local PR_QUERY = [[
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title url isDraft state body
+      author { login }
+      baseRefName headRefName baseRefOid headRefOid
+      reviewDecision
+      reviewThreads(first: 100) {
+        nodes {
+          id isResolved isOutdated path line startLine originalLine diffSide startDiffSide
+          comments(first: 100) {
+            nodes { id databaseId body createdAt author { login } }
+          }
+        }
+      }
+    }
+  }
+}]]
+
+--- One PR with its review threads.
+function M.pr(root, repo, number)
+  local data, err = graphql(root, repo, PR_QUERY, { owner = repo.owner, name = repo.name, number = number })
+  if not data then
+    return nil, err
+  end
+  local p = data.repository and data.repository.pullRequest
+  if not p then
+    return nil, ("no PR #%d in %s"):format(number, repo.slug)
+  end
+  local threads = {}
+  for _, t in ipairs(p.reviewThreads and p.reviewThreads.nodes or {}) do
+    local comments = {}
+    for _, c in ipairs(t.comments and t.comments.nodes or {}) do
+      comments[#comments + 1] = {
+        id = c.id,
+        db = c.databaseId,
+        body = c.body or "",
+        author = c.author and c.author.login or "ghost",
+        created = c.createdAt,
+      }
+    end
+    threads[#threads + 1] = {
+      id = t.id,
+      resolved = t.isResolved == true,
+      outdated = t.isOutdated == true,
+      path = t.path,
+      line = t.line,
+      start_line = t.startLine,
+      side = t.diffSide or "RIGHT",
+      comments = comments,
+    }
+  end
+  return {
+    number = p.number,
+    title = p.title or "",
+    url = p.url,
+    draft = p.isDraft == true,
+    state = p.state,
+    body = p.body or "",
+    author = p.author and p.author.login or "ghost",
+    viewer = data.viewer and data.viewer.login,
+    base_ref = p.baseRefName,
+    head_ref = p.headRefName,
+    base = p.baseRefOid,
+    head = p.headRefOid,
+    decision = p.reviewDecision,
+    threads = threads,
+  }
+end
+
+return M

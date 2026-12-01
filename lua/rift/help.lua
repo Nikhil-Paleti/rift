@@ -15,7 +15,9 @@ local GROUPS = {
 local function keys_for(action, scopes)
   local out = {}
   for _, scope in ipairs(scopes) do
-    for lhs, a in pairs(config.options.keymaps[scope]) do
+    for lhs, a in pairs(config.options.keymaps[scope] or {}) do
+      -- Diff-window scopes key by "<mode> <lhs>" ("x c"): show the key alone.
+      lhs = lhs:match("^%a%s+(.+)$") or lhs
       if a == action and not vim.tbl_contains(out, lhs) and lhs ~= "<2-LeftMouse>" then
         out[#out + 1] = lhs
       end

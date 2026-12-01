@@ -1,0 +1,298 @@
+-- PR review with a fake `gh`: a shell script that logs every call (and its
+-- stdin) and answers from JSON files the test writes.
+local H = require("tests.helpers")
+local api = vim.api
+
+local FAKE_GH = [[#!/bin/sh
+d="$RIFT_GH_DIR"
+printf 'CALL %s\n' "$*" >> "$d/log"
+case "$*" in
+  *--input*) cat >> "$d/log"; printf '\n' >> "$d/log" ;;
+esac
+case "$*" in
+  "repo view"*) cat "$d/repo.json" ;;
+  *graphql*) cat "$d/pr.json" ;;
+  *"pulls?state=open"*) cat "$d/list.json" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+]]
+
+local function gh_dir()
+  local d = H.tmpdir("gh")
+  H.write(d, "gh", FAKE_GH)
+  H.sh(d, "chmod +x gh && : > log")
+  vim.env.RIFT_GH_DIR = d
+  require("rift")._detect({ adapter = true }) -- set rift up first, so the fake gh below sticks
+  require("rift.config").options.pr.gh = d .. "/gh"
+  require("rift.gh").repos = {}
+  H.write(d, "repo.json", vim.json.encode({ nameWithOwner = "acme/widget", url = "https://ghe.example.com/acme/widget" }))
+  return d
+end
+
+local function comment(id, db, author, body)
+  return { id = id, databaseId = db, author = { login = author }, body = body, createdAt = "2026-11-30T10:00:00Z" }
+end
+
+local function thread(id, opts)
+  return {
+    id = id,
+    isResolved = opts.resolved or false,
+    isOutdated = opts.outdated or false,
+    path = opts.path,
+    line = opts.line or vim.NIL,
+    startLine = opts.start_line or vim.NIL,
+    originalLine = opts.line or 1,
+    diffSide = opts.side or "RIGHT",
+    comments = { nodes = opts.comments },
+  }
+end
+
+--- pr.json for PR #7: feature into main, as the git_repo helper builds them.
+local function write_pr(d, dir, opts)
+  opts = opts or {}
+  local threads = opts.threads
+    or {
+      thread("T1", { path = "src/app.lua", line = 3, comments = { comment("C1", 101, "alice", "Why 2 and not 3?") } }),
+      thread("T2", { path = "src/app.lua", line = 1, resolved = true, comments = { comment("C2", 102, "bob", "nit: blank line") } }),
+      thread("T3", { path = "src/new.lua", line = 1, comments = { comment("C3", 103, "carol", "Does this need a test?") } }),
+      thread("T4", { path = "src/app.lua", outdated = true, comments = { comment("C4", 104, "dave", "old") } }),
+    }
+  H.write(d, "pr.json", vim.json.encode({
+    data = {
+      viewer = { login = opts.viewer or "nikhil" },
+      repository = {
+        pullRequest = {
+          number = 7,
+          title = "Make run return 2",
+          url = "https://ghe.example.com/acme/widget/pull/7",
+          isDraft = false,
+          state = "OPEN",
+          body = "Fixes the count.",
+          author = { login = opts.author or "alice" },
+          baseRefName = "main",
+          headRefName = "feature",
+          baseRefOid = H.sh(dir, "git rev-parse main"),
+          headRefOid = opts.head or H.sh(dir, "git rev-parse feature"),
+          reviewDecision = "REVIEW_REQUIRED",
+          reviewThreads = { nodes = threads },
+        },
+      },
+    },
+  }))
+end
+
+local function calls(d)
+  return H.read(d, "log")
+end
+
+local function open_pr(dir, d, n)
+  vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  vim.cmd("RiftPR " .. (n or 7))
+  H.settle()
+  local v = H.view()
+  assert(v and v.spec and v.spec.pr, "the PR did not open\n" .. table.concat(H.notes, "\n") .. "\n" .. calls(d))
+  return v
+end
+
+--- Every virtual line drawn by rift's PR namespace on `buf`, as text.
+local function virt_text(buf)
+  local out = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, require("rift.pr").ns, 0, -1, { details = true })) do
+    local d = m[4]
+    if d.sign_text then
+      out[#out + 1] = ("sign %d %s"):format(m[2] + 1, vim.trim(d.sign_text))
+    end
+    for _, vl in ipairs(d.virt_lines or {}) do
+      local s = {}
+      for _, chunk in ipairs(vl) do
+        s[#s + 1] = chunk[1]
+      end
+      out[#out + 1] = table.concat(s)
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+--- The right-aligned text on the panel's rows (thread counts, +/-).
+local function panel_right(v)
+  local out = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(v.panel_buf, require("rift.panel").ns, 0, -1, { details = true })) do
+    for _, chunk in ipairs(m[4].virt_text or {}) do
+      out[#out + 1] = chunk[1]
+    end
+  end
+  return table.concat(out, " ")
+end
+
+local function open_file(v, name)
+  H.goto_row(v, name)
+  H.keys("<CR>")
+end
+
+--- Pick the vim.ui.select item whose text contains `want` in `fn`.
+local function choose(want, fn)
+  local real = vim.ui.select
+  local seen = {}
+  vim.ui.select = function(items, _, cb)
+    for _, it in ipairs(items) do
+      seen[#seen + 1] = it.text
+    end
+    for _, it in ipairs(items) do
+      if it.text:find(want, 1, true) then
+        return cb(it)
+      end
+    end
+    cb(nil)
+  end
+  local ok, err = pcall(fn)
+  vim.ui.select = real
+  if not ok then
+    error(err, 2)
+  end
+  return seen
+end
+
+local function reset_gh()
+  require("rift.config").options.pr.gh = "gh"
+  require("rift.gh").repos = {}
+  vim.env.RIFT_GH_DIR = nil
+end
+
+return {
+  {
+    ":RiftPR 7 opens the PR against its merge base, asking the repo's own host",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      H.eq("git", v.adapter.kind)
+      H.eq({ "A src/new.lua", "M src/app.lua", "R docs/manual.md <- docs/guide.md" }, H.paths(v))
+      local panel = H.panel_lines(v)
+      H.contains(panel, "PR #7")
+      H.contains(panel, "Make run return 2")
+      H.contains(panel, "alice · feature → main")
+      H.contains(panel, "● 2 open")
+      H.contains(panel, "✓ 1 resolved")
+      H.contains(panel, "1 outdated")
+      local log = calls(d)
+      H.contains(log, "CALL repo view --json nameWithOwner,url")
+      H.contains(log, "CALL api --hostname ghe.example.com graphql")
+      H.contains(log, "number=7")
+      H.not_contains(log, "github.com/", "never talks to github.com for an Enterprise repo")
+      reset_gh()
+    end,
+  },
+  {
+    "threads show inline on the diff; resolved ones fold to a line, outdated ones stay off",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      local text = virt_text(api.nvim_win_get_buf(v.wins.right))
+      H.contains(text, "sign 3 ●")
+      H.contains(text, "alice · ")
+      H.contains(text, "Why 2 and not 3?")
+      H.contains(text, "sign 1 ✓")
+      H.contains(text, "✓ resolved · bob: nit")
+      H.not_contains(text, "old", "outdated threads aren't drawn")
+      H.eq("", virt_text(api.nvim_win_get_buf(v.wins.left)), "nothing on the base side")
+      H.contains(panel_right(v), "●1")
+      reset_gh()
+    end,
+  },
+  {
+    "]t and [t go from thread to thread across files",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("]t")
+      H.eq("src/app.lua", v.files[v.current].path)
+      H.eq(v.wins.right, api.nvim_get_current_win())
+      H.eq(3, api.nvim_win_get_cursor(0)[1])
+      H.keys("]t")
+      H.eq("src/new.lua", v.files[v.current].path)
+      H.eq(1, api.nvim_win_get_cursor(0)[1])
+      H.keys("]t")
+      H.eq("src/app.lua", v.files[v.current].path, "wraps around")
+      H.keys("[t")
+      H.eq("src/new.lua", v.files[v.current].path)
+      reset_gh()
+    end,
+  },
+  {
+    ":RiftPR with no number lists the open PRs to pick from",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      H.write(d, "list.json", vim.json.encode({
+        { number = 7, title = "Make run return 2", user = { login = "alice" }, head = { ref = "feature" }, base = { ref = "main" }, draft = false, body = "" },
+        { number = 5, title = "Docs", user = { login = "bob" }, head = { ref = "docs" }, base = { ref = "main" }, draft = true, body = "" },
+      }))
+      vim.cmd("cd " .. vim.fn.fnameescape(dir))
+      local seen = choose("#7", function()
+        vim.cmd("RiftPR")
+        H.settle()
+      end)
+      H.settle()
+      H.eq(2, #seen)
+      H.contains(seen[2], "Docs")
+      H.contains(seen[2], "draft")
+      H.contains(calls(d), "repos/acme/widget/pulls?state=open&per_page=100")
+      H.ok(H.view() and H.view().spec.pr, "picking opened the PR")
+      reset_gh()
+    end,
+  },
+  {
+    "a PR whose commits aren't here yet is fetched into refs/rift/pr",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      -- The PR lives only on the remote, as refs/pull/7/head.
+      local remote = H.tmpdir("remote") .. "/r.git"
+      H.sh(dir, "git clone -q --bare . " .. remote)
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. remote .. " w && cd w && git config commit.gpgsign false && git checkout -q feature")
+      H.write(other, "w/src/app.lua", "local M = {}\nfunction M.run()\n  return 9\nend\nreturn M\n")
+      H.sh(other .. "/w", "git -c user.name=x -c user.email=x@example.com commit -qam remote-only && git push -q origin HEAD:refs/pull/7/head")
+      local head = H.sh(other .. "/w", "git rev-parse HEAD")
+      H.sh(dir, "git remote set-url origin " .. remote)
+      write_pr(d, dir, { head = head, threads = {} })
+      H.not_contains(H.sh(dir, "git cat-file -t " .. head .. " 2>&1 || true"), "commit")
+      local v = open_pr(dir, d)
+      H.eq(head, H.sh(dir, "git rev-parse refs/rift/pr/7/head"))
+      H.eq(head, v.resolved.right)
+      reset_gh()
+    end,
+  },
+  {
+    "1 leaves the PR for your status; the help lists the review keys",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      local lines = require("rift.help").lines(require("rift.pr").help_spec())
+      H.contains(lines, "Review")
+      H.contains(lines, "]t")
+      H.contains(lines, "next open thread")
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("1")
+      H.eq("status", v.mode)
+      H.eq(nil, v.home_adapter)
+      reset_gh()
+    end,
+  },
+  {
+    "without gh, :RiftPR says what's missing",
+    function()
+      local dir = H.git_repo()
+      require("rift.config").options.pr.gh = "rift-no-such-gh"
+      vim.cmd("cd " .. vim.fn.fnameescape(dir))
+      vim.cmd("RiftPR 7")
+      H.settle()
+      H.contains(H.notes, "PR review needs the GitHub CLI (`gh`) on your PATH")
+      reset_gh()
+    end,
+  },
+}

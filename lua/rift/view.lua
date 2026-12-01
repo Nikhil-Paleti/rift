@@ -146,6 +146,12 @@ function View:install_panel_keys()
       keys[lhs].status = action
     end
   end
+  for lhs, action in pairs(km.pr or {}) do
+    if action then
+      keys[lhs] = keys[lhs] or {}
+      keys[lhs].pr = action
+    end
+  end
   for lhs, k in pairs(keys) do
     -- `z` (stash) waits for a second key so zM / zR still work.
     local prefix = false
@@ -157,10 +163,12 @@ function View:install_panel_keys()
     vim.keymap.set("n", lhs, function()
       if k.status and self.mode == "status" then
         require("rift.status").run(k.status)
+      elseif k.pr and require("rift.pr").state(self) then
+        require("rift.pr").run(k.pr)
       elseif k.panel then
         require("rift.actions").run(k.panel)
       end
-    end, { buffer = buf, nowait = not prefix, silent = true, desc = "rift: " .. (k.status or k.panel) })
+    end, { buffer = buf, nowait = not prefix, silent = true, desc = "rift: " .. (k.status or k.panel or k.pr) })
   end
 end
 
@@ -403,6 +411,8 @@ function View:load(spec, opts)
   self.history = nil
   self.spec = spec
   self.error = nil
+  -- A PR reads its commits with git, even in a jj repo.
+  require("rift.pr").sync_adapter(self)
   if not opts.keep then
     self.loading = true
     self:render()
@@ -624,6 +634,7 @@ function View:open_file(idx, opts)
   if self.mode == "status" then
     return require("rift.status").open_file(self, idx, opts)
   end
+  require("rift.pr").sync_adapter(self)
   opts = opts or {}
   local f = self.files[idx]
   if not f then
@@ -661,6 +672,9 @@ function View:open_file(idx, opts)
       winbar(r.right_label, f.path, badge, true),
       opts
     )
+    if self.spec and self.spec.pr then
+      require("rift.pr").decorate(self, f, lbuf, rbuf)
+    end
     self:prefetch(idx)
   end)
 end
@@ -1119,7 +1133,8 @@ function View:goto_file()
   end
   local abs = util.join(self.adapter.root, path)
   local line
-  if api.nvim_get_current_win() == self.wins.right and self.resolved and self.resolved.right == nil then
+  local pr = self.spec and self.spec.pr and self.mode == "files"
+  if api.nvim_get_current_win() == self.wins.right and self.resolved and (self.resolved.right == nil or pr) then
     line = api.nvim_win_get_cursor(self.wins.right)[1]
   end
   local target = self.prev_tab
