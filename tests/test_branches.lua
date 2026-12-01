@@ -304,6 +304,19 @@ local cases = {
       lines = H.screen_lines(s)
       H.contains(lines, "⇡ origin/zeta-special")
       H.not_contains(lines, "Show all remote")
+      -- Drawn rows get their date and subject, one page per command.
+      H.screen_goto(s, "⇡ origin/zeta-special")
+      H.eq("main-2", s:item_at().ref.subject)
+      H.ok(s:item_at().ref.date, "a drawn row has its date")
+      local paged = 0
+      for _, c in ipairs(calls) do
+        if c:find("*subject", 1, true) then
+          paged = paged + 1
+          local _, n = c:gsub("refs/remotes/", "")
+          H.ok(n <= 100, "dated more than a page: " .. n)
+        end
+      end
+      H.eq(1, paged)
       H.not_contains(lines, "topic-")
       for _, c in ipairs(calls) do
         H.ok(not (c:find("subject", 1, true) and c:find("refs/remotes$")), "read every remote commit: " .. c)
@@ -332,8 +345,16 @@ local cases = {
       local before = #H.screen_lines(s)
       H.screen_goto(s, "Show more")
       H.keys("<CR>")
-      H.ok(#H.screen_lines(s) > before + 400, "Show more added a page")
+      lines = H.screen_lines(s)
+      H.ok(#lines > before + 400, "Show more added a page")
       H.eq("remote", s:item_at().ref.kind)
+      H.eq("main-2", s.line_map[#lines - 1].ref.subject)
+      -- Rows past the drawn pages stay names only.
+      local dated = 0
+      for _, r in ipairs(s.data.all.origin) do
+        dated = dated + (r.dated and 1 or 0)
+      end
+      H.ok(dated <= 700, "dated rows that were never drawn: " .. dated)
       -- W goes back to just yours.
       H.keys("W")
       lines = H.screen_lines(s)
@@ -435,6 +456,9 @@ local cases = {
       H.keys("<CR>")
       lines = H.screen_lines(s)
       H.contains(lines, "⇡ zeta-special@origin  not tracked")
+      H.screen_goto(s, "⇡ zeta-special@origin")
+      H.eq("main-2", s:item_at().ref.subject)
+      H.ok(s:item_at().ref.date and s:item_at().ref.id, "a drawn row has its date and commit")
       H.not_contains(lines, "topic-")
       H.keys("<Esc>")
       H.contains(H.screen_lines(s), "Remote origin 501")
