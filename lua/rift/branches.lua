@@ -1,6 +1,11 @@
 -- The branches view (3): local and remote branches (bookmarks in jj) with how
 -- far each is ahead of or behind its remote, and the output of every push,
 -- fetch and pull on the right.
+--
+-- A monorepo's remote can carry tens of thousands of branches, so the list
+-- starts with yours: local branches, the remote branches they track, and trunk.
+-- "Show all remote" (or W) adds every other remote branch by name only, with
+-- no per-branch commit reads, and / searches whatever is loaded.
 local api = vim.api
 local util = require("rift.util")
 local ops = require("rift.ops")
@@ -16,7 +21,9 @@ Branches.kind = "branches"
 Branches.title = "branches"
 
 local SEP, REC = "\31", "\30"
-local REMOTE_CAP = 100
+local PAGE = 100 -- rows a section shows before its "Show more" row
+local MORE = 500 -- rows each "Show more" adds
+local TRUNKS = { "main", "master", "trunk" } -- what jj's trunk() looks for
 
 local function after()
   ops.refresh_all()
@@ -29,54 +36,102 @@ local function parse_track(t)
   return tonumber(t:match("ahead (%d+)")) or 0, tonumber(t:match("behind (%d+)")) or 0, t == "gone"
 end
 
-local function load_git(self)
-  local a = self.adapter
-  local remotes = remote.remotes(a)
-  local fmt = table.concat({
-    "%(refname)",
-    "%(refname:short)",
-    "%(objectname)",
-    "%(objectname:short)",
-    "%(HEAD)",
-    "%(upstream:short)",
-    "%(upstream:track,nobracket)",
-    "%(committerdate:relative)",
-    "%(subject)",
-  }, "%1f") .. "%1e"
-  local res = a:run({ "for-each-ref", "--sort=-committerdate", "--format=" .. fmt, "refs/heads", "refs/remotes", "refs/tags" })
+local GIT_FMT = table.concat({
+  "%(refname)",
+  "%(refname:short)",
+  "%(objectname)",
+  "%(objectname:short)",
+  "%(HEAD)",
+  "%(upstream:short)",
+  "%(upstream:track,nobracket)",
+  "%(committerdate:relative)",
+  "%(subject)",
+  "%(upstream)",
+}, "%1f") .. "%1e"
+
+--- for-each-ref with GIT_FMT over `patterns`, newest first. Reads each ref's
+--- commit, so it's only for the handful of refs the default list shows.
+local function git_refs(a, patterns)
+  if #patterns == 0 then
+    return {} -- no pattern would list every ref
+  end
+  local res = a:run(vim.list_extend({ "for-each-ref", "--sort=-committerdate", "--format=" .. GIT_FMT }, patterns))
   if res.code ~= 0 then
     error(util.first_line(res.stderr))
   end
-  local locals, tags, by_remote = {}, {}, {}
-  for _, r in ipairs(remotes) do
-    by_remote[r] = {}
-  end
+  local out = {}
   for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
     rec = rec:gsub("^\n+", "")
-    local full, name, id, short, head, up, track, date, subject = unpack(vim.split(rec, SEP, { plain = true }))
-    if full and full ~= "" and not full:match("^refs/remotes/[^/]+/HEAD$") then
-      local row = { full = full, name = name, id = id, short = short, date = util.short_ago(date), subject = subject }
-      if full:match("^refs/heads/") then
-        row.kind, row.head = "local", head == "*"
-        if up and up ~= "" then
-          row.upstream = up
-          row.ahead, row.behind, row.gone = parse_track(track)
-        end
-        locals[#locals + 1] = row
-      elseif full:match("^refs/tags/") then
-        row.kind = "tag"
-        tags[#tags + 1] = row
-      else
-        row.kind = "remote"
-        for _, r in ipairs(remotes) do
-          if vim.startswith(full, "refs/remotes/" .. r .. "/") then
-            row.remote, row.branch = r, full:sub(#("refs/remotes/" .. r .. "/") + 1)
-            table.insert(by_remote[r], row)
-            break
-          end
-        end
+    local full, name, id, short, head, up, track, date, subject, upfull = unpack(vim.split(rec, SEP, { plain = true }))
+    if full and full ~= "" then
+      out[#out + 1] = { full = full, name = name, id = id, short = short, head = head == "*", up = up, track = track, date = util.short_ago(date), subject = subject, upfull = upfull }
+    end
+  end
+  return out
+end
+
+--- Every ref under `prefix` by name and id only: no commit is read, so this
+--- stays quick with tens of thousands of refs.
+local function git_names(a, prefix, sort)
+  local args = { "for-each-ref", "--format=%(refname)%1f%(objectname)" }
+  if sort then
+    args[#args + 1] = "--sort=" .. sort
+  end
+  args[#args + 1] = prefix
+  local res = a:run(args)
+  if res.code ~= 0 then
+    error(util.first_line(res.stderr))
+  end
+  local out = {}
+  for full, id in res.stdout:gmatch("([^\n]-)\31(%x+)") do
+    out[#out + 1] = { full, id }
+  end
+  return out
+end
+
+--- Which remote a refs/remotes/ ref belongs to: remote, branch.
+local function split_remote(remotes, full)
+  for _, r in ipairs(remotes) do
+    local p = "refs/remotes/" .. r .. "/"
+    if full:sub(1, #p) == p then
+      return r, full:sub(#p + 1)
+    end
+  end
+end
+
+--- Every remote branch, names only. `tracked` maps origin/x to its local branch.
+local function git_all_remotes(a, remotes, tracked)
+  local by = {}
+  for _, r in ipairs(remotes) do
+    by[r] = {}
+  end
+  for _, e in ipairs(git_names(a, "refs/remotes")) do
+    local full = e[1]
+    local r, branch = split_remote(remotes, full)
+    if r and branch ~= "HEAD" then
+      local name = r .. "/" .. branch
+      local list = by[r]
+      list[#list + 1] = { kind = "remote", lazy = true, full = full, name = name, id = e[2], remote = r, branch = branch, local_name = tracked[name] }
+    end
+  end
+  return by
+end
+
+local function load_git(self)
+  local a = self.adapter
+  local remotes = remote.remotes(a)
+  local locals, tracked, wanted = {}, {}, {}
+  for _, row in ipairs(git_refs(a, { "refs/heads" })) do
+    row.kind = "local"
+    if row.up ~= "" then
+      row.upstream = row.up
+      row.ahead, row.behind, row.gone = parse_track(row.track)
+      tracked[row.up] = row.name
+      if vim.startswith(row.upfull, "refs/remotes/") then
+        wanted[row.upfull] = true
       end
     end
+    locals[#locals + 1] = row
   end
   -- The checked-out branch first.
   table.sort(locals, function(x, y)
@@ -85,48 +140,167 @@ local function load_git(self)
     end
     return false
   end)
-  local tracked = {}
-  for _, l in ipairs(locals) do
-    if l.upstream then
-      tracked[l.upstream] = l.name
+  -- Trunk: what origin/HEAD points at, else origin/main or origin/master.
+  local trunk
+  local head = a:run({ "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD" })
+  if head.code == 0 and vim.trim(head.stdout) ~= "" then
+    trunk = vim.trim(head.stdout)
+  end
+  local candidates = trunk and { trunk } or { "refs/remotes/origin/main", "refs/remotes/origin/master" }
+  local patterns = vim.tbl_keys(wanted)
+  for _, c in ipairs(candidates) do
+    if not wanted[c] then
+      patterns[#patterns + 1] = c
+    end
+  end
+  -- A pattern also matches refs below it (origin/main/x), so keep exact hits only.
+  local found = {}
+  for _, row in ipairs(git_refs(a, patterns)) do
+    found[row.full] = row
+  end
+  if not trunk then
+    for _, c in ipairs(candidates) do
+      if found[c] then
+        trunk = c
+        break
+      end
+    end
+  end
+  local by_remote, shown = {}, {}
+  for _, r in ipairs(remotes) do
+    by_remote[r] = {}
+  end
+  for _, row in pairs(found) do
+    if wanted[row.full] or row.full == trunk then
+      local r, branch = split_remote(remotes, row.full)
+      if r then
+        row.kind, row.remote, row.branch = "remote", r, branch
+        row.local_name = tracked[row.name]
+        row.trunk = row.full == trunk or nil
+        table.insert(by_remote[r], row)
+        shown[row.full] = true
+      end
     end
   end
   local groups = {}
   for _, r in ipairs(remotes) do
-    for _, row in ipairs(by_remote[r]) do
-      row.local_name = tracked[row.name]
-    end
+    -- Trunk first, then by name.
+    table.sort(by_remote[r], function(x, y)
+      if (x.trunk or false) ~= (y.trunk or false) then
+        return x.trunk or false
+      end
+      return x.name < y.name
+    end)
     groups[#groups + 1] = { name = r, refs = by_remote[r] }
   end
-  self.data = { locals = locals, remotes = groups, tags = tags }
+  local tags = {}
+  for _, e in ipairs(git_names(a, "refs/tags", "-v:refname")) do
+    tags[#tags + 1] = { kind = "tag", lazy = true, full = e[1], name = e[1]:sub(#"refs/tags/" + 1), id = e[2] }
+  end
+  local all
+  if self.all then
+    all = git_all_remotes(a, remotes, tracked)
+  end
+  self.data = { locals = locals, remotes = groups, tags = tags, all = all, shown = shown, has_remotes = #remotes > 0 }
+end
+
+local JJ_FULL = table.concat({
+  "name",
+  'if(remote, remote, "")',
+  "tracked",
+  "present",
+  "conflict",
+  'if(normal_target, normal_target.commit_id(), "")',
+  'if(normal_target, normal_target.change_id().short(8), "")',
+  'if(normal_target, normal_target.committer().timestamp().ago(), "")',
+  'if(normal_target, normal_target.description().first_line(), "")',
+  'if(remote, if(tracked, if(tracking_present, tracking_behind_count.lower() ++ "/" ++ tracking_ahead_count.lower(), ""), ""), "")',
+}, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
+
+-- Remote bookmarks by name only: no commit is loaded for any of them.
+local JJ_NAMES = 'if(remote, name ++ "\\x1f" ++ remote ++ "\\x1f" ++ tracked ++ "\\x1e", "")'
+
+local function jj_records(res)
+  if res.code ~= 0 then
+    error(util.first_line(res.stderr))
+  end
+  local out = {}
+  for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
+    rec = rec:gsub("^\n+", "")
+    if rec ~= "" then
+      out[#out + 1] = rec
+    end
+  end
+  return out
+end
+
+local function remote_order(order)
+  table.sort(order, function(x, y)
+    return (x == "origin" and 0 or 1) < (y == "origin" and 0 or 1) or ((x == "origin") == (y == "origin") and x < y)
+  end)
+  return order
+end
+
+--- Every remote bookmark, names only (no commit loaded; the id is looked up
+--- when it's needed).
+local function jj_all_remotes(res, locals)
+  local by = {}
+  for _, rec in ipairs(jj_records(res)) do
+    local name, rem, tracked = unpack(vim.split(rec, SEP, { plain = true }))
+    if name and rem and rem ~= "" and rem ~= "git" then
+      by[rem] = by[rem] or {}
+      local list = by[rem]
+      list[#list + 1] = {
+        kind = "remote",
+        lazy = true,
+        name = name .. "@" .. rem,
+        full = name .. "@" .. rem,
+        remote = rem,
+        branch = name,
+        tracked = tracked == "true",
+        local_name = locals[name] and name or nil,
+      }
+    end
+  end
+  return by
 end
 
 local function load_jj(self)
   local a = self.adapter
-  local t = table.concat({
-    "name",
-    'if(remote, remote, "")',
-    "tracked",
-    "present",
-    "conflict",
-    'if(normal_target, normal_target.commit_id(), "")',
-    'if(normal_target, normal_target.change_id().short(8), "")',
-    'if(normal_target, normal_target.committer().timestamp().ago(), "")',
-    'if(normal_target, normal_target.description().first_line(), "")',
-    'if(remote, if(tracked, if(tracking_present, tracking_behind_count.lower() ++ "/" ++ tracking_ahead_count.lower(), ""), ""), "")',
-  }, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
-  local res = a:run({ "bookmark", "list", "--all-remotes", "-T", t })
-  if res.code ~= 0 then
-    error(util.first_line(res.stderr))
+  -- Local bookmark names (and where @ is) first; then the full rows for
+  -- those names and trunk's, on every remote.
+  local res = util.all({
+    function()
+      return a:run({ "bookmark", "list", "-T", 'if(remote, "", name ++ "\\x1e")' })
+    end,
+    function()
+      return remote.jj_here(a)
+    end,
+    function()
+      return self.all and a:run({ "bookmark", "list", "--all-remotes", "-T", JJ_NAMES }) or false
+    end,
+  })
+  local names = {}
+  local seen = {}
+  for _, n in ipairs(jj_records(res[1] or { code = 1, stderr = "jj bookmark list failed" })) do
+    if not seen[n] then
+      seen[n] = true
+      names[#names + 1] = "exact:" .. n
+    end
+  end
+  for _, n in ipairs(TRUNKS) do
+    if not seen[n] then
+      names[#names + 1] = "exact:" .. n
+    end
   end
   local here = {}
-  for _, n in ipairs(remote.jj_here(a)) do
+  for _, n in ipairs(res[2] or {}) do
     here[n] = true
   end
   local locals, by_remote, order = {}, {}, {}
   local by_name = {}
-  for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
-    rec = rec:gsub("^\n+", "")
+  local list = a:run(vim.list_extend({ "bookmark", "list", "--all-remotes", "-T", JJ_FULL }, names))
+  for _, rec in ipairs(jj_records(list)) do
     local name, rem, tracked, present, conflict, id, short, date, subject, counts = unpack(vim.split(rec, SEP, { plain = true }))
     if name and name ~= "" and rem ~= "git" then
       local row = {
@@ -161,11 +335,11 @@ local function load_jj(self)
     end
   end
   -- Attach each local bookmark's tracked remote (origin first).
-  table.sort(order, function(x, y)
-    return (x == "origin" and 0 or 1) < (y == "origin" and 0 or 1) or ((x == "origin") == (y == "origin") and x < y)
-  end)
+  remote_order(order)
+  local shown = {}
   for _, rem in ipairs(order) do
     for _, r in ipairs(by_remote[rem]) do
+      shown[r.full] = true
       local l = by_name[r.branch]
       if l then
         r.local_name = l.name
@@ -176,6 +350,7 @@ local function load_jj(self)
           l.untracked_remote = l.untracked_remote or r.name
         end
       end
+      r.trunk = vim.tbl_contains(TRUNKS, r.branch) or nil
     end
   end
   table.sort(locals, function(x, y)
@@ -184,11 +359,28 @@ local function load_jj(self)
     end
     return x.name < y.name
   end)
+  local all
+  if self.all then
+    all = jj_all_remotes(res[3] or { code = 1, stderr = "jj bookmark list failed" }, by_name)
+    for rem in pairs(all) do
+      if not by_remote[rem] then
+        by_remote[rem] = {}
+        order[#order + 1] = rem
+      end
+    end
+    remote_order(order)
+  end
   local groups = {}
   for _, rem in ipairs(order) do
     groups[#groups + 1] = { name = rem, refs = by_remote[rem] }
   end
-  self.data = { locals = locals, remotes = groups, tags = {} }
+  -- jj prints remotes only with the git config, so ask git (colocated) cheaply.
+  local has = #order > 0
+  if not has then
+    local g = util.system({ "git", "-C", a.root, "remote" })
+    has = g.code == 0 and vim.trim(g.stdout) ~= ""
+  end
+  self.data = { locals = locals, remotes = groups, tags = {}, all = all, shown = shown, has_remotes = has }
 end
 
 function Branches:load()
@@ -198,6 +390,79 @@ function Branches:load()
   else
     load_git(self)
   end
+end
+
+--- The commit a names-only row points at, looked up the first time it's needed.
+function Branches:ensure_id(r)
+  if r.id or not r.lazy or self.adapter.kind ~= "jj" then
+    return r.id
+  end
+  local id = self.adapter:resolve(("remote_bookmarks(exact:%q, exact:%q)"):format(r.branch, r.remote))
+  r.id = id
+  return id
+end
+
+-- Search -------------------------------------------------------------------------------
+
+--- Every word of the query appears in the name (case-insensitive).
+local function matcher(query)
+  if not query or query == "" then
+    return nil
+  end
+  local words = vim.split(query:lower(), "%s+", { trimempty = true })
+  return function(r)
+    local name = r.name:lower()
+    for _, w in ipairs(words) do
+      if not name:find(w, 1, true) then
+        return false
+      end
+    end
+    return true
+  end
+end
+
+local function filter(list, match)
+  if not match then
+    return list
+  end
+  local out = {}
+  for _, r in ipairs(list) do
+    if match(r) then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+function Branches:search()
+  screen.input("Search branches: ", self.query, function(q)
+    self.query = q
+    self.limit = {}
+    self:render()
+    self:focus(function(it)
+      return it.kind == "ref"
+    end)
+    self:on_cursor()
+  end)
+end
+
+function Branches:clear_search()
+  if self.query then
+    self.query = nil
+    self.limit = {}
+    self:render()
+  end
+end
+
+--- Show all remote branches (names only), or go back to just yours.
+function Branches:widen()
+  self.all = not self.all
+  self.limit = {}
+  self:refresh({
+    focus = function(it)
+      return it.kind == "section" and it.section and it.section:match("^remote:")
+    end,
+  })
 end
 
 -- Rendering -------------------------------------------------------------------------------
@@ -211,6 +476,9 @@ local function trunc(s, n)
 end
 
 local function right_of(r)
+  if r.lazy then
+    return {}
+  end
   local out = {}
   if r.date and r.date ~= "" then
     out[#out + 1] = { r.date .. "  ", "RiftDim" }
@@ -254,6 +522,9 @@ function Branches:row(b, r)
     elseif r.local_name then
       chunks[#chunks + 1] = { "← " .. r.local_name, "RiftDim" }
     end
+    if r.trunk then
+      chunks[#chunks + 1] = { (#chunks > 4 and " · " or "") .. "trunk", "RiftDim" }
+    end
   end
   b:add(chunks, { kind = "ref", id = r.kind .. ":" .. r.full, ref = r }, { right = self:fit(chunks, right_of(r)) })
 end
@@ -264,55 +535,98 @@ function Branches:section(b, key, title, count, extra)
   if extra then
     chunks[#chunks + 1] = { " " .. extra, "RiftDim" }
   end
-  chunks[#chunks + 1] = { " " .. count, "RiftDim" }
+  if count then
+    chunks[#chunks + 1] = { " " .. count, "RiftDim" }
+  end
   b:add(chunks, { kind = "section", section = key, id = "section:" .. key })
   return open
+end
+
+--- Rows of one section, a page at a time, with a "Show more" row after them.
+function Branches:rows(b, key, list)
+  local limit = self.limit[key] or PAGE
+  for i = 1, math.min(#list, limit) do
+    self:row(b, list[i])
+  end
+  if #list > limit then
+    b:add({ { "   " }, { "Show more", "RiftKey" }, { "  ⏎ · / searches them all", "RiftDim" } }, { kind = "more", section = key, id = "more:" .. key })
+  end
 end
 
 function Branches:render_list(b)
   local d = self.data
   local a = self.adapter
-  if self:section(b, "local", a.kind == "jj" and "Bookmarks" or "Local", #d.locals) then
-    for _, r in ipairs(d.locals) do
-      self:row(b, r)
-    end
-    if #d.locals == 0 then
-      b:add({ { "   " }, { a.kind == "jj" and "no bookmarks yet · n makes one at @" or "no branches", "RiftDim" } })
-    end
-  end
+  self.limit = self.limit or {}
+  local match = matcher(self.query)
+  -- What each section shows: what's loaded, narrowed to the search.
+  local locals = filter(d.locals, match)
+  local found = #locals
+  local groups = {}
   for _, g in ipairs(d.remotes) do
-    b:blank()
-    local key = "remote:" .. g.name
-    if self:section(b, key, "Remote", #g.refs, g.name) then
-      local shown = 0
-      for _, r in ipairs(g.refs) do
-        if not self.all and shown >= REMOTE_CAP then
-          b:add({ { "   " }, { ("… %d older · W shows all"):format(#g.refs - shown), "RiftDim" } })
-          break
+    local list = filter(g.refs, match)
+    local extra = d.all and d.all[g.name]
+    if extra then
+      list = vim.list_slice(list, 1)
+      for _, r in ipairs(extra) do
+        if not d.shown[r.full] and (not match or match(r)) then
+          list[#list + 1] = r
         end
-        self:row(b, r)
-        shown = shown + 1
+      end
+    end
+    found = found + #list
+    groups[#groups + 1] = { name = g.name, list = list }
+  end
+  local tags = filter(d.tags, match)
+  found = found + #tags
+  if match then
+    b:add({ { " " }, { "/", "RiftKey" }, { " " .. self.query, "RiftStrong" }, { "  ⎋ clears", "RiftDim" } })
+    if found == 0 then
+      b:add({ { " " }, { d.all and "Nothing matches" or "Nothing you have matches · Show all remote searches every remote branch", "RiftDim" } })
+    end
+    b:blank()
+  end
+  local any = false -- a section is above, so the next one gets a blank line
+  if not match or #locals > 0 then
+    any = true
+    if self:section(b, "local", a.kind == "jj" and "Bookmarks" or "Local", #locals) then
+      self:rows(b, "local", locals)
+      if #d.locals == 0 then
+        b:add({ { "   " }, { a.kind == "jj" and "no bookmarks yet · n makes one at @" or "no branches", "RiftDim" } })
       end
     end
   end
-  if #d.tags > 0 then
+  for _, g in ipairs(groups) do
+    if #g.list > 0 then
+      if any then
+        b:blank()
+      end
+      any = true
+      local key = "remote:" .. g.name
+      if self:section(b, key, "Remote", #g.list, g.name) then
+        self:rows(b, key, g.list)
+      end
+    end
+  end
+  if not d.all and d.has_remotes then
+    b:blank()
+    b:add({ { "   " }, { "Show all remote", "RiftKey" } }, { kind = "expand", id = "expand" })
+  end
+  if #tags > 0 then
     b:blank()
     if self.collapsed.tags == nil then
       self.collapsed.tags = true
     end
-    if self:section(b, "tags", "Tags", #d.tags) then
-      for _, r in ipairs(d.tags) do
-        self:row(b, r)
-      end
+    if self:section(b, "tags", "Tags", #tags) then
+      self:rows(b, "tags", tags)
     end
   end
 end
 
 function Branches:winbar_keys()
   if self.adapter.kind == "jj" then
-    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "F", "fetch" }, { "?", "keys" } }
+    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
   end
-  return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "F", "fetch" }, { "?", "keys" } }
+  return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
 end
 
 -- The right pane: the selected branch's latest commits, then the output log.
@@ -331,7 +645,7 @@ local function side_line(lines, marks, chunks)
 end
 
 function Branches:commits_of(r)
-  if not r.id then
+  if not self:ensure_id(r) then
     return {}
   end
   local key = r.id
@@ -464,6 +778,15 @@ function Branches:checkout()
   local it = self:item_at()
   if it and it.kind == "section" then
     return self:toggle_section()
+  elseif it and it.kind == "expand" then
+    return self:widen()
+  elseif it and it.kind == "more" then
+    -- The first new row lands where "Show more" was.
+    local lnum = api.nvim_win_get_cursor(self.win)[1]
+    self.limit[it.section] = (self.limit[it.section] or PAGE) + MORE
+    self:render()
+    pcall(api.nvim_win_set_cursor, self.win, { lnum, 0 })
+    return self:on_cursor()
   end
   local r = self:selected()
   if not r then
@@ -472,7 +795,7 @@ function Branches:checkout()
   local a = self.adapter
   util.spawn(function()
     if a.kind == "jj" then
-      if not r.id then
+      if not self:ensure_id(r) then
         return util.warn(r.name .. " is conflicted: resolve it with jj bookmark set first")
       end
       local res = a:run({ "new", r.id }, true)
@@ -507,10 +830,13 @@ function Branches:edit()
     return self:checkout()
   end
   local r = self:selected()
-  if not (r and r.id) then
+  if not r then
     return
   end
   util.spawn(function()
+    if not self:ensure_id(r) then
+      return util.warn(r.name .. " is conflicted: resolve it with jj bookmark set first")
+    end
     local res = self.adapter:run({ "edit", r.id }, true)
     if res.code ~= 0 then
       return fail("couldn't edit " .. r.name, res)
@@ -670,11 +996,17 @@ function Branches:track()
       if r.upstream then
         res, done = a:run({ "branch", "--unset-upstream", r.name }), r.name .. " no longer tracks " .. r.upstream
       else
+        -- Offer every remote branch (names only), same-named ones first.
         local items = {}
-        for _, g in ipairs(self.data.remotes) do
-          for _, x in ipairs(g.refs) do
+        local ok, by = pcall(git_all_remotes, a, remote.remotes(a), {})
+        for _, list in pairs(ok and by or {}) do
+          for _, x in ipairs(list) do
             local item = { chunks = { { "⇡ ", "RiftKey" }, { x.name, "RiftRev" } }, ref = x }
-            table.insert(items, x.branch == r.name and 1 or #items + 1, item)
+            if x.branch == r.name then
+              table.insert(items, 1, item)
+            else
+              items[#items + 1] = item
+            end
           end
         end
         if #items == 0 then
@@ -724,7 +1056,7 @@ function Branches:diff()
   end
   local left = r.kind == "local" and r.name or r.full
   if self.adapter.kind == "jj" then
-    left = r.id
+    left = self:ensure_id(r)
   end
   require("rift").open({ kind = "range", left = left, merge_base = require("rift.config").options.merge_base }, { adapter = self.adapter })
 end
@@ -750,7 +1082,9 @@ Branches.actions = {
   diff = { "diff your work against this branch", function(s) s:diff() end },
   copy = { "copy the name", function(s) s:copy() end },
   undo = { "undo the last operation (jj) · branch reflog (git)", function(s) ops.undo(s.adapter) end },
-  widen = { "show every remote branch", function(s) s.all = not s.all; s:render() end },
+  widen = { "show all remote branches (names only) · again: just yours", function(s) s:widen() end },
+  search = { "search branches (all remote ones too once shown)", function(s) s:search() end },
+  clear = { "clear the search", function(s) s:clear_search() end },
   toggle = { "fold the section", function(s) s:toggle_section() end },
   output = { "go to the output log", function(s) if api.nvim_win_is_valid(s.swin) then api.nvim_set_current_win(s.swin) end end },
   status = { "status view", function(s) screen.go("status", s.adapter) end },
@@ -764,7 +1098,7 @@ Branches.actions = {
 Branches.help_groups = {
   { "Branches", { "checkout", "edit", "new", "rename", "delete", "track", "diff", "copy" } },
   { "Remotes", { "push", "fetch", "output" } },
-  { "View", { "toggle", "widen", "undo", "status", "log", "shelf", "refresh", "close", "help" } },
+  { "View", { "search", "clear", "toggle", "widen", "undo", "status", "log", "shelf", "refresh", "close", "help" } },
 }
 
 --- Open the branches view. opts: { adapter? }

@@ -17,9 +17,11 @@ history) opens in the same screen: a file panel, the old side, and your side.
 - A commit graph (`:RiftLog`) from the merge base up: the cursor previews a commit,
   `<CR>` opens its diff, and `e` edits it (jj: `jj edit`; git: an interactive
   rebase that stops there, with `C` to finish and `A` to abort).
-- A branches view (`3`, or `:RiftBranches`): local and remote branches (jj
-  bookmarks) with how far each is ahead or behind, checkout, new, rename, delete,
-  track, and push / fetch / pull menus whose output lands in a pane beside it.
+- A branches view (`3`, or `:RiftBranches`): your branches (jj bookmarks), the
+  remote branches they track and trunk, with how far each is ahead or behind;
+  checkout, new, rename, delete, track, search, and push / fetch / pull menus
+  whose output lands in a pane beside it. Every other remote branch loads only
+  when you ask, so a remote with tens of thousands of branches stays fast.
 - Stashes for git and the operation log for jj (`4`, or `:RiftStash`): apply,
   pop and drop a stash, or restore the repo to any jj operation.
 - Conflicts open in three panes: ours, the result (your file, editable) and
@@ -163,7 +165,8 @@ In the branches view (`:RiftBranches` or `3`):
 | `F` | fetch all remotes, pull rebasing, pull fast-forward only | `jj git fetch --all-remotes` (jj has no pull) |
 | `d` | diff your work against it from the merge base | same |
 | `O` | go to the output pane; `<CR>` there shows a command's full output | same |
-| `W` | show every remote branch (100 per remote otherwise) | same |
+| `W` | show all remote branches, by name only (or `<CR>` on **Show all remote**); again for just yours | same |
+| `/` | search the list; once all remote branches show, every one of them; `<Esc>` clears | same |
 | `u` `y` `<Tab>` | undo, copy the name, fold a section | same |
 
 The right pane shows the selected branch's latest commits and, under them, the
