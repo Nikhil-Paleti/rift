@@ -498,6 +498,82 @@ function M.count(st, path)
   return n
 end
 
+--- Where each line of the buffer in `win` sits in the aligned diff, once the
+--- diff's filler lines are counted: pos[l] is line l's row, 1-based.
+local function diff_rows(win, count)
+  local pos, n = {}, 0
+  api.nvim_win_call(win, function()
+    for l = 1, count do
+      n = n + vim.fn.diff_filler(l) + 1
+      pos[l] = n
+    end
+  end)
+  return pos
+end
+
+--- The last line whose aligned row is at or before `row`; 0 when none is.
+local function line_at(pos, row)
+  local lo, hi = 0, #pos
+  while lo < hi do
+    local mid = math.floor((lo + hi + 1) / 2)
+    if pos[mid] <= row then
+      lo = mid
+    else
+      hi = mid - 1
+    end
+  end
+  return lo
+end
+
+--- Draw the comment blocks of both sides, and a blank band of the same height
+--- on the other side at the same spot, so a comment doesn't push the lines
+--- below it out of line with the other side. Within one spot the left side's
+--- blocks come first, then the right side's, each facing blank lines.
+--- `blocks[side]` is a list of { row = 0-based row it hangs under, virt = lines }.
+local function align(v, bufs, blocks)
+  local wins = { LEFT = v.wins.left, RIGHT = v.wins.right }
+  local paired = true
+  for side, buf in pairs(bufs) do
+    local w = wins[side]
+    paired = paired and w and api.nvim_win_is_valid(w) and api.nvim_win_get_buf(w) == buf and vim.wo[w].diff
+  end
+  local pos = {}
+  if paired and (#blocks.LEFT > 0 or #blocks.RIGHT > 0) then
+    for side, buf in pairs(bufs) do
+      pos[side] = diff_rows(wins[side], api.nvim_buf_line_count(buf))
+    end
+  else
+    paired = false
+  end
+  -- Spots on each side, by the row they hang under: the left side's lines
+  -- (its own or blank), then the right side's.
+  local spots = { LEFT = {}, RIGHT = {} }
+  local function spot(side, row)
+    local key = row < 0 and "above" or row
+    spots[side][key] = spots[side][key] or { row = math.max(row, 0), above = row < 0, LEFT = {}, RIGHT = {} }
+    return spots[side][key]
+  end
+  for _, side in ipairs({ "LEFT", "RIGHT" }) do
+    local other = side == "LEFT" and "RIGHT" or "LEFT"
+    for _, b in ipairs(blocks[side]) do
+      vim.list_extend(spot(side, b.row)[side], b.virt)
+      if paired then
+        local at = pos[side][b.row + 1]
+        local s = spot(other, line_at(pos[other], at) - 1)
+        for _ = 1, #b.virt do
+          s[side][#s[side] + 1] = {}
+        end
+      end
+    end
+  end
+  for side, buf in pairs(bufs) do
+    for _, s in pairs(spots[side]) do
+      local virt = vim.list_extend(vim.list_extend({}, s.LEFT), s.RIGHT)
+      api.nvim_buf_set_extmark(buf, ns, s.row, 0, { virt_lines = virt, virt_lines_above = s.above, priority = 20 })
+    end
+  end
+end
+
 local map_keys
 
 --- Draw threads and pending comments on the two diff buffers of file `f`.
@@ -517,31 +593,37 @@ function M.decorate(v, f, lbuf, rbuf)
     return
   end
   local width = math.max(30, math.min(100, api.nvim_win_get_width(v.wins.right) - 10))
-  local function place(buf, item, virt, sign, sign_hl)
+  local bufs = { LEFT = lbuf, RIGHT = rbuf }
+  -- Each side's blocks, by the row they hang under: { row = 0-based, virt = lines }.
+  local blocks = { LEFT = {}, RIGHT = {} }
+  local function place(side, item, virt, sign, sign_hl)
+    local buf = bufs[side]
     local count = api.nvim_buf_line_count(buf)
     local row = math.min(item.line, count) - 1
     if row < 0 then
       return
     end
-    api.nvim_buf_set_extmark(buf, ns, row, 0, { sign_text = sign, sign_hl_group = sign_hl, virt_lines = virt, priority = 20 })
+    api.nvim_buf_set_extmark(buf, ns, row, 0, { sign_text = sign, sign_hl_group = sign_hl, priority = 20 })
     if item.start_line and item.start_line < item.line then
       for l = math.max(1, item.start_line), math.min(item.line - 1, count) do
         api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { sign_text = "│", sign_hl_group = sign_hl, priority = 20 })
       end
     end
+    blocks[side][#blocks[side] + 1] = { row = row, virt = virt }
   end
-  for side, buf in pairs({ LEFT = lbuf, RIGHT = rbuf }) do
+  for side in pairs(bufs) do
     for _, t in ipairs(st.threads or {}) do
       if not t.outdated and shows(v, t, f.path, side) then
-        place(buf, t, thread_virt(t, width), t.resolved and "✓" or "●", t.resolved and "RiftPRResolved" or "RiftPRThread")
+        place(side, t, thread_virt(t, width), t.resolved and "✓" or "●", t.resolved and "RiftPRResolved" or "RiftPRThread")
       end
     end
     for _, c in ipairs(st.pending) do
       if shows(v, c, f.path, side) then
-        place(buf, c, pending_virt(c, width), "+", "RiftPRPending")
+        place(side, c, pending_virt(c, width), "+", "RiftPRPending")
       end
     end
   end
+  align(v, bufs, blocks)
   local jump = v.pr_jump
   if jump and jump.path == f.path then
     v.pr_jump = nil

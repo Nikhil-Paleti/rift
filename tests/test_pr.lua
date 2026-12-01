@@ -162,6 +162,51 @@ local function virt_text(buf)
   return table.concat(out, "\n")
 end
 
+--- What `win` shows, top to bottom, one entry per screen row: the diff's filler
+--- as "~", rift's comment lines as their text ("" for a blank band) and the
+--- buffer's own lines as "|" and the line.
+local function screen_rows(win)
+  local buf = api.nvim_win_get_buf(win)
+  local above, below = {}, {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, require("rift.pr").ns, 0, -1, { details = true })) do
+    local d = m[4]
+    local at = d.virt_lines_above and above or below
+    for _, vl in ipairs(d.virt_lines or {}) do
+      local s = {}
+      for _, chunk in ipairs(vl) do
+        s[#s + 1] = chunk[1]
+      end
+      at[m[2] + 1] = at[m[2] + 1] or {}
+      table.insert(at[m[2] + 1], table.concat(s))
+    end
+  end
+  local out = {}
+  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  api.nvim_win_call(win, function()
+    for l = 1, #lines + 1 do
+      vim.list_extend(out, above[l] or {})
+      for _ = 1, vim.fn.diff_filler(l) do
+        out[#out + 1] = "~"
+      end
+      if lines[l] then
+        out[#out + 1] = "|" .. lines[l]
+      end
+      vim.list_extend(out, below[l] or {})
+    end
+  end)
+  return out
+end
+
+--- The first row of `rows` that holds `text`.
+local function row_of(rows, text)
+  for i, r in ipairs(rows) do
+    if r:find(text, 1, true) then
+      return i
+    end
+  end
+  error(("%q isn't on screen:\n%s"):format(text, table.concat(rows, "\n")))
+end
+
 --- The right-aligned text on the panel's rows (thread counts, +/-).
 local function panel_right(v)
   local out = {}
@@ -257,8 +302,37 @@ return {
       H.contains(text, "sign 1 ✓")
       H.contains(text, "✓ resolved · bob: nit")
       H.not_contains(text, "old", "outdated threads aren't drawn")
-      H.eq("", virt_text(api.nvim_win_get_buf(v.wins.left)), "nothing on the base side")
+      H.eq("", vim.trim(virt_text(api.nvim_win_get_buf(v.wins.left))), "only a blank band on the base side")
       H.contains(panel_right(v), "●1")
+      reset_gh()
+    end,
+  },
+  {
+    "a comment leaves a blank band on the other side, so both sides stay lined up",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      -- Two lines added above the commented one, so the diff has filler too.
+      H.write(dir, "src/app.lua", "local M = {}\n-- one\n-- two\nfunction M.run()\n  return 2\nend\nreturn M\n")
+      H.sh(dir, "git commit -qm f4 -- src/app.lua")
+      write_pr(d, dir, {
+        threads = {
+          thread("T1", { path = "src/app.lua", line = 5, comments = { comment("C1", 101, "alice", "Why 2?"), comment("C2", 102, "bob", "Because.") } }),
+          thread("T2", { path = "src/app.lua", line = 7, resolved = true, comments = { comment("C3", 103, "bob", "nit: last line") } }),
+          thread("T3", { path = "src/app.lua", line = 1, side = "LEFT", comments = { comment("C4", 104, "carol", "Old header") } }),
+        },
+      })
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      local left, right = screen_rows(v.wins.left), screen_rows(v.wins.right)
+      local both = "left:\n" .. table.concat(left, "\n") .. "\nright:\n" .. table.concat(right, "\n")
+      for _, text in ipairs({ "|function M.run()", "|end", "|return M" }) do
+        H.eq(row_of(left, text), row_of(right, text), text .. " is on the same row on both sides\n" .. both)
+      end
+      H.eq(#left, #right, "both sides are as tall\n" .. both)
+      for _, text in ipairs({ "Why 2?", "Because.", "✓ resolved · bob" }) do
+        H.eq("", left[row_of(right, text)], text .. " faces a blank line\n" .. both)
+      end
+      H.eq("", right[row_of(left, "Old header")], "the left side's comment faces a blank line too\n" .. both)
       reset_gh()
     end,
   },
