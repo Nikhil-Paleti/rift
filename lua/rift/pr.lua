@@ -230,13 +230,22 @@ local function tabs_title(repo, current)
   return ("Pull requests · %s   %s"):format(repo.slug, table.concat(parts, "  "))
 end
 
---- The PR list, on view `index` (default: your open PRs). Every view is one
+--- The PR list, on view `index` (default: your open PRs), or the results of
+--- GitHub search `query` across all PRs when it's given. Every list is one
 --- GitHub search, so it's as quick in a monorepo as in a small repo. In the
---- snacks picker <Tab> / <S-Tab> switch views; vim.ui.select lists the other
---- views as rows at the end.
-function M.pick(home, git, repo, index)
-  index = index or 1
-  local view = M.views[index]
+--- snacks picker <Tab> / <S-Tab> switch views and <C-s> searches GitHub for
+--- what's typed; vim.ui.select offers the same as rows at the end.
+function M.pick(home, git, repo, index, query)
+  query = query and vim.trim(query) or nil
+  if query == "" then
+    query = nil
+  end
+  local number = query and query:match("^#?(%d+)$")
+  if number then
+    return M.open(tonumber(number), { adapter = home })
+  end
+  index = query and 0 or index or 1
+  local view = query and { name = "Search", q = query, empty = "No PRs match " .. query } or M.views[index]
   local list, total = gh.search(git.root, repo, view.q)
   if not list then
     return util.warn(total)
@@ -245,6 +254,19 @@ function M.pick(home, git, repo, index)
     util.spawn(function()
       M.pick(home, git, repo, (i - 1) % #M.views + 1)
     end)
+  end
+  local function search(text)
+    local function run(q)
+      if q and vim.trim(q) ~= "" then
+        util.spawn(function()
+          M.pick(home, git, repo, nil, q)
+        end)
+      end
+    end
+    if text and vim.trim(text) ~= "" then
+      return run(text)
+    end
+    vim.ui.input({ prompt = "Search PRs on GitHub: ", default = query }, run)
   end
   local items = {}
   for _, p in ipairs(list) do
@@ -265,29 +287,34 @@ function M.pick(home, git, repo, index)
       more = true,
     }
   end
-  local hint = "Tab next view · S-Tab previous · type to filter"
+  local hint = "Tab next view · S-Tab previous · type to filter · C-s search GitHub for what you typed"
   for _, it in ipairs(items) do
     vim.list_extend(it.preview_lines, { "", "---", hint })
   end
-  local others = {}
+  local others = { { chunks = { { "⌕ ", "RiftKey" }, { "Search all PRs…", "RiftFile" } }, search = true } }
   for i, v in ipairs(M.views) do
     if i ~= index then
       others[#others + 1] = { chunks = { { "→ ", "RiftKey" }, { v.name, "RiftFile" } }, view = i }
     end
   end
+  local title = query and ("Pull requests · %s   Search: %s   · Tab for your views"):format(repo.slug, query)
+    or tabs_title(repo, index)
   picker.select(items, {
-    title = tabs_title(repo, index),
+    title = title,
     keys = {
       { lhs = "<Tab>", desc = "next view", run = function()
         go(index + 1)
       end },
       { lhs = "<S-Tab>", desc = "previous view", run = function()
-        go(index - 1)
+        go(query and 0 or index - 1)
       end },
+      { lhs = "<C-s>", desc = "search GitHub for what's typed", run = search },
     },
     fallback_items = others,
   }, function(item)
-    if item.view then
+    if item.search then
+      return search()
+    elseif item.view then
       return go(item.view)
     elseif item.empty then
       return snacks and go(index + 1) or nil

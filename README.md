@@ -252,7 +252,10 @@ buffer-local mappings on those keys come back when rift closes.
 `<S-Tab>` switch between **Mine open**, **Mine closed** (merged and closed),
 **Review requests** (asked of you by name) and **All open**. Each view is one
 GitHub search, most recently updated first and capped at `pr.limit` (50), so
-it stays quick in a monorepo with thousands of PRs. Pick one and it opens in
+it stays quick in a monorepo with thousands of PRs. Typing filters the rows
+shown; `<C-s>` sends what you typed to GitHub as a search across every PR
+(GitHub's filters work: `author:alice`, `is:merged`, `label:bug`), and a bare
+number like `#123` opens that PR. Pick one and it opens in
 the compare view against its base, with review threads drawn under their
 lines. It works in git repos and colocated jj repos.
 

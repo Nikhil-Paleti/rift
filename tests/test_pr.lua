@@ -429,9 +429,10 @@ return {
         H.settle()
       end)
       H.settle()
-      H.eq(5, #seen) -- 2 PRs, then the 3 other views
+      H.eq(6, #seen) -- 2 PRs, search, then the 3 other views
       H.contains(seen[2], "Docs")
-      H.contains(seen[3], "→ Mine closed")
+      H.contains(seen[3], "⌕ Search all PRs…")
+      H.contains(seen[4], "→ Mine closed")
       H.contains(seen[2], "draft")
       -- GitHub filters and sorts: one search, never the whole PR list.
       H.contains(calls(d), "q=repo:acme/widget is:pr is:open author:@me sort:updated-desc")
@@ -479,7 +480,7 @@ return {
       H.contains(rounds[1].texts[1], "✓ approved")
       H.not_contains(rounds[1].texts[1], "alice") -- your own views leave your name out
       H.contains(rounds[2].texts[1], "alice")
-      H.contains(rounds[2].texts[2], "→ Mine open")
+      H.contains(rounds[2].texts[3], "→ Mine open")
       H.ok(H.view() and H.view().spec.pr, "picking opened the PR")
       reset_gh()
     end,
@@ -525,6 +526,80 @@ return {
       _G.Snacks = nil
       reset_gh()
       assert(ok, err)
+    end,
+  },
+  {
+    "in snacks, C-s searches GitHub for what's typed; a number opens that PR",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      write_list(d, {
+        { number = 3, title = "Fix flaky retry", author = { login = "bob" }, headRefName = "retry", baseRefName = "main", state = "CLOSED" },
+      })
+      local captured
+      _G.Snacks = { picker = { pick = function(opts)
+        captured = opts
+      end } }
+      local ok, err = pcall(function()
+        vim.cmd("cd " .. vim.fn.fnameescape(dir))
+        vim.cmd("RiftPR")
+        H.settle()
+        local function press(lhs, text)
+          local name = captured.win.input.keys[lhs][1]
+          captured.actions[name].action({ input = { get = function()
+            return text
+          end }, close = function() end })
+          vim.wait(50)
+          H.settle()
+        end
+        press("<C-s>", "  label:bug flaky ")
+        H.contains(calls(d), "q=repo:acme/widget is:pr label:bug flaky sort:updated-desc")
+        H.contains(captured.title, "Search: label:bug flaky")
+        H.contains(captured.items[1].text, "closed")
+        H.contains(captured.items[1].text, "bob") -- anyone's PRs, so authors show
+        press("<S-Tab>")
+        H.contains(captured.title, "[All open]")
+        press("<C-s>", "#7")
+        H.ok(H.view() and H.view().spec.pr, "a PR number opens that PR")
+      end)
+      _G.Snacks = nil
+      reset_gh()
+      assert(ok, err)
+    end,
+  },
+  {
+    "without snacks, the search row asks what to search for",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_list(d, {}, 0)
+      vim.cmd("cd " .. vim.fn.fnameescape(dir))
+      local real_select, real_input = vim.ui.select, vim.ui.input
+      local titles, wants = {}, { "⌕ Search all PRs…" }
+      vim.ui.select = function(items, opts, cb)
+        titles[#titles + 1] = opts.prompt
+        local want = table.remove(wants, 1)
+        for _, it in ipairs(items) do
+          if want and it.text:find(want, 1, true) then
+            return cb(it)
+          end
+        end
+        cb(nil)
+      end
+      vim.ui.input = function(opts, cb)
+        H.eq("Search PRs on GitHub: ", opts.prompt)
+        cb("is:merged planner")
+      end
+      local ok, err = pcall(function()
+        vim.cmd("RiftPR")
+        H.settle()
+        H.settle()
+      end)
+      vim.ui.select, vim.ui.input = real_select, real_input
+      assert(ok, err)
+      H.eq(2, #titles)
+      H.contains(titles[2], "Search: is:merged planner")
+      H.contains(calls(d), "q=repo:acme/widget is:pr is:merged planner sort:updated-desc")
+      reset_gh()
     end,
   },
   {
