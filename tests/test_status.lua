@@ -551,6 +551,73 @@ return {
     end,
   },
   {
+    "jj: m moves selected lines up into a change above @, and @ keeps only the rest",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "jj commit -m list 2>/dev/null")
+      H.write(dir, "list.txt", long({ [3] = "three", [25] = "twenty-five" }))
+      H.sh(dir, "jj commit -m mid 2>/dev/null")
+      H.write(dir, "top.txt", "top\n")
+      H.sh(dir, "jj describe -m top 2>/dev/null && jj edit @- 2>/dev/null")
+      local v = H.status(dir)
+      open_right(v, "list.txt", 3)
+      local real = vim.ui.select
+      vim.ui.select = function(items, opts, cb)
+        for _, it in ipairs(items) do
+          if opts.format_item(it):find("top", 1, true) then
+            return cb(it)
+          end
+        end
+        error("top not offered")
+      end
+      H.keys("Vm")
+      H.settle()
+      vim.ui.select = real
+      H.eq("mid", H.sh(dir, "jj log --no-graph -r @ -T description 2>/dev/null"))
+      H.eq(long({ [25] = "twenty-five" }), H.sh(dir, "jj file show -r @ list.txt 2>/dev/null") .. "\n")
+      H.eq(long({ [25] = "twenty-five" }), H.read(dir, "list.txt"))
+      H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.sh(dir, "jj file show -r 'description(exact:\"top\n\")' list.txt 2>/dev/null") .. "\n")
+    end,
+  },
+  {
+    "jj: m moving @'s last file up keeps @ (empty, with its description)",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "jj commit -m list 2>/dev/null")
+      H.write(dir, "list.txt", long({ [3] = "three" }))
+      H.sh(dir, "jj commit -m mid 2>/dev/null")
+      H.write(dir, "top.txt", "top\n")
+      H.sh(dir, "jj describe -m top 2>/dev/null && jj edit @- 2>/dev/null")
+      local mid = H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null")
+      local v = H.status(dir)
+      H.goto_row(v, "list.txt")
+      local real = vim.ui.select
+      vim.ui.select = function(items, opts, cb)
+        for _, it in ipairs(items) do
+          if opts.format_item(it):find("top", 1, true) then
+            return cb(it)
+          end
+        end
+        error("top not offered")
+      end
+      H.keys("m")
+      H.settle()
+      vim.ui.select = real
+      H.eq(mid, H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null"), "@ is still mid")
+      H.eq("mid", H.sh(dir, "jj log --no-graph -r @ -T description 2>/dev/null"))
+      H.eq("", H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"))
+      H.eq(long({ [3] = "three" }), H.sh(dir, "jj file show -r 'description(exact:\"top\n\")' list.txt 2>/dev/null") .. "\n")
+    end,
+  },
+  {
     "jj: x restores a file after asking, u undoes it, d describes @",
     function()
       if vim.fn.executable("jj") == 0 then

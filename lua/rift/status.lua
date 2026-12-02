@@ -962,7 +962,11 @@ end
 --- Move the selected hunks of @'s file into `into` (a revset): write the
 --- parent plus the hunks to disk, squash that file, then put your full
 --- version back. jj rebases everything in between.
-local function jj_move_hunks(view, f, sel, into, label)
+--- opts.above: `into` is built on @, so @ ends with the rest of your version (the
+--- hunks taken out): putting the full version back would leave them in @ too.
+--- opts.keep: keep @ even if this empties it (its description and bookmarks stay).
+local function jj_move_hunks(view, f, sel, into, label, opts)
+  opts = opts or {}
   local a = view.adapter
   save_buf(view)
   local left, right, side = diff_sides(view, sel)
@@ -973,16 +977,19 @@ local function jj_move_hunks(view, f, sel, into, label)
   end
   local abs = util.join(a.root, f.path)
   local full = right
+  if opts.above then
+    full = hunks.move(right, left, side == "right" and "from" or "to", sel.l1, sel.l2) or right
+  end
   vim.fn.writefile(partial, abs)
   local args = { "squash", "--into", into, "--use-destination-message" }
   -- Editing a commit (e in the graph): keep it even if this empties it, so it stays in
   -- the chain and C still goes back.
-  if ops.editing(a) then
+  if opts.keep or ops.editing(a) then
     args[#args + 1] = "--keep-emptied"
   end
   vim.list_extend(args, { "--", jj_fileset(f.path) })
   local res = a:run(args, true)
-  vim.fn.writefile(full, abs)
+  vim.fn.writefile(res.code == 0 and full or right, abs)
   a:snapshot()
   if res.code ~= 0 then
     jj_fail("couldn't " .. label, res)
@@ -991,7 +998,8 @@ local function jj_move_hunks(view, f, sel, into, label)
   return n
 end
 
-local function jj_whole(view, into, label, files)
+local function jj_whole(view, into, label, files, opts)
+  opts = opts or {}
   local a = view.adapter
   local f, section = selected_file(view)
   local list = files and picked({ files = files }, in_section("wc"))
@@ -1009,7 +1017,7 @@ local function jj_whole(view, into, label, files)
   save_buf(view)
   local args = { "squash", "--into", into, "--use-destination-message" }
   -- Editing a commit (e in the graph): keep it even if this empties it.
-  if ops.editing(a) then
+  if opts.keep or ops.editing(a) then
     args[#args + 1] = "--keep-emptied"
   end
   args[#args + 1] = "--"
@@ -1166,11 +1174,14 @@ local function jj_move(view, sel)
             return
           end
         end
+        -- @ stays even when this empties it: moving work out shouldn't drop @'s
+        -- description or move its bookmark.
+        local opts = { above = item.above, keep = true }
         local n
         if sel then
-          n = jj_move_hunks(view, f, sel, item.commit.change or item.commit.id, "move")
+          n = jj_move_hunks(view, f, sel, item.commit.change or item.commit.id, "move", opts)
         else
-          n = jj_whole(view, item.commit.change or item.commit.id, "move", files)
+          n = jj_whole(view, item.commit.change or item.commit.id, "move", files, opts)
         end
         if n then
           util.notify(("moved into %s %s"):format(item.commit.short, item.commit.subject or ""))
