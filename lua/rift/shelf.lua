@@ -260,14 +260,19 @@ local function git_only(fn)
 end
 
 Shelf.actions = {
-  open = { "open the stash's diff (git) · focus the details (jj)", function(s) s:open() end },
+  open = {
+    function(a)
+      return a and a.kind == "jj" and "focus the operation's details" or "open the stash's diff"
+    end,
+    function(s) s:open() end,
+  },
   apply = { "apply the stash and keep it", git_only(function(s) s:apply(false) end) },
   pop = { "apply the stash and drop it", git_only(function(s) s:apply(true) end) },
   drop = { "drop the stash (asks first)", git_only(function(s) s:drop() end) },
   stash = { "stash your changes (with untracked files)", function(s) M.stash(s.adapter) end },
   stash_staged = { "stash only what's staged", git_only(function(s) M.stash(s.adapter, { staged = true }) end) },
-  restore = { "restore the repo to this operation (jj)", function(s) if s.adapter.kind == "jj" then s:restore() end end },
-  undo = { "undo the last operation (jj) · branch reflog (git)", function(s) ops.undo(s.adapter) end },
+  restore = { "restore the repo to this operation", function(s) if s.adapter.kind == "jj" then s:restore() end end },
+  undo = { "undo the last operation", function(s) ops.undo(s.adapter) end },
   copy = { "copy the id", function(s) s:copy() end },
   status = { "status view", function(s) screen.go("status", s.adapter) end },
   log = { "commit graph", function(s) screen.go("log", s.adapter) end },
@@ -277,11 +282,15 @@ Shelf.actions = {
   help = { "this help", function(s) s:help() end },
 }
 
-Shelf.help_groups = {
-  { "Stash (git)", { "open", "apply", "pop", "drop", "stash", "stash_staged" } },
-  { "Op log (jj)", { "restore", "undo" } },
-  { "View", { "copy", "status", "log", "branches", "refresh", "close", "help" } },
-}
+local VIEW_KEYS = { "View", { "copy", "status", "log", "branches", "refresh", "close", "help" } }
+
+--- Only the keys that work here: the stash's in git, the op log's in jj.
+function Shelf.help_groups(a)
+  if a and a.kind == "jj" then
+    return { { "Op log", { "open", "restore", "undo" } }, VIEW_KEYS }
+  end
+  return { { "Stash", { "open", "apply", "pop", "drop", "stash", "stash_staged" } }, VIEW_KEYS }
+end
 
 --- Open the stash list (git) or the op log (jj). opts: { adapter? }
 function M.open(opts)
@@ -291,7 +300,7 @@ function M.open(opts)
     return
   end
   local s = screen.new(Shelf, a)
-  s.title = a.kind == "jj" and "op log" or "stash"
+  s.title = util.shelf_name(a)
   s:create_layout()
   s:render()
   s:refresh()

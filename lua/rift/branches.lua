@@ -1168,7 +1168,7 @@ Branches.actions = {
   output = { "go to the output log", function(s) if api.nvim_win_is_valid(s.swin) then api.nvim_set_current_win(s.swin) end end },
   status = { "status view", function(s) screen.go("status", s.adapter) end },
   log = { "commit graph", function(s) screen.go("log", s.adapter) end },
-  shelf = { "stash (git) · op log (jj)", function(s) screen.go("shelf", s.adapter) end },
+  shelf = { util.shelf_name, function(s) screen.go("shelf", s.adapter) end },
   refresh = { "refresh", function(s) s.commit_cache = {}; s:refresh() end },
   close = { "close", function(s) s:close() end },
   help = { "this help", function(s) s:help() end },

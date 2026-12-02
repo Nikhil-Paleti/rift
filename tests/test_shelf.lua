@@ -9,7 +9,34 @@ local function jj(dir, cmd)
   return H.sh(dir, "jj --no-pager --color=never " .. cmd .. " 2>/dev/null")
 end
 
+--- The `?` popup's text from the current window, then close it.
+local function help_text()
+  H.keys("?")
+  local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  H.keys("q")
+  return text
+end
+
 local cases = {
+  {
+    "git: the keys popups call view 4 the stash, never the op log",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir, "shelf")
+      local text = help_text()
+      H.contains(text, " Stash")
+      H.contains(text, "open the stash's diff")
+      H.not_contains(text, "op log")
+      H.not_contains(text, "Op log")
+      local v = H.status(dir)
+      api.nvim_set_current_win(v.wins.panel)
+      text = help_text()
+      H.contains(text, "4 ")
+      H.contains(text, "stash")
+      H.not_contains(text, "op log")
+      H.ok(s, "shelf opened")
+    end,
+  },
   {
     "git: z in the status view stashes everything, untracked files too",
     function()
@@ -99,6 +126,23 @@ local cases = {
       H.contains(jj(dir, "bookmark list"), "scratch")
       H.keys("z")
       H.contains(H.notes, "jj needs no stash")
+    end,
+  },
+  {
+    "jj: the keys popups call view 4 the op log, never the stash",
+    function()
+      local dir = H.jj_repo()
+      H.screen(dir, "shelf")
+      local text = help_text()
+      H.contains(text, " Op log")
+      H.contains(text, "restore the repo")
+      H.not_contains(text, "Stash")
+      H.not_contains(text, "stash")
+      local v = H.status(dir)
+      api.nvim_set_current_win(v.wins.panel)
+      text = help_text()
+      H.contains(text, "op log")
+      H.not_contains(text, "stash (git)")
     end,
   },
 }

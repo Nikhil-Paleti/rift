@@ -48,7 +48,7 @@ M.list = {
   widen = { "file history: all ⇄ this branch", function(v) v:widen() end },
   log = { "commit graph of this branch", function(v) require("rift.screen").go("log", home(v)) end },
   branches = { "branches and remotes", function(v) require("rift.screen").go("branches", home(v)) end },
-  shelf = { "stash (git) · op log (jj)", function(v) require("rift.screen").go("shelf", home(v)) end },
+  shelf = { util.shelf_name, function(v) require("rift.screen").go("shelf", home(v)) end },
   status = {
     "status: stage, squash, commit",
     function(v)

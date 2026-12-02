@@ -29,7 +29,8 @@ local function keys_for(action, scopes)
   return out
 end
 
---- spec: { groups, scopes, describe, footer? } (defaults: the diff view's keys).
+--- spec: { groups, scopes, describe, adapter?, extra? } (defaults: the diff view's keys).
+--- A description may be a function of the adapter, for keys that differ by repo.
 function M.lines(spec)
   spec = spec or {}
   local groups = spec.groups or GROUPS
@@ -47,7 +48,11 @@ function M.lines(spec)
       local keys = keys_for(action, scopes)
       if #keys > 0 then
         local k = table.concat(keys, " ")
-        local line = "   " .. k .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(k))) .. describe(action)
+        local desc = describe(action)
+        if type(desc) == "function" then
+          desc = desc(spec.adapter)
+        end
+        local line = "   " .. k .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(k))) .. desc
         lines[#lines + 1] = line
         marks[#marks + 1] = { #lines - 1, 3, 3 + #k, "RiftHelpKey" }
       end
