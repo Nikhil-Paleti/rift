@@ -684,13 +684,13 @@ return {
     end,
   },
   {
-    "in snacks, Tab and S-Tab switch the PR list's views",
+    "in snacks, Tab and S-Tab switch the PR list's views in the open picker",
     function()
       local dir, d = H.git_repo(), gh_dir()
       write_list(d, {}, 0)
-      local captured
+      local captured, opened = nil, 0
       _G.Snacks = { picker = { pick = function(opts)
-        captured = opts
+        captured, opened = opts, opened + 1
       end } }
       local ok, err = pcall(function()
         vim.cmd("cd " .. vim.fn.fnameescape(dir))
@@ -702,9 +702,7 @@ return {
         local function press(lhs)
           local name = captured.win.input.keys[lhs][1]
           H.eq(captured.win.input.keys[lhs], captured.win.list.keys[lhs])
-          captured.actions[name].action({ input = { get = function()
-            return ""
-          end }, close = function() end })
+          captured.actions[name].action(H.fake_picker(captured, nil))
           vim.wait(50)
           H.settle()
         end
@@ -720,6 +718,13 @@ return {
         H.contains(calls(d), "is:closed author:@me")
         H.contains(captured.items[1].text, "merged")
         H.contains(captured.items[2].text, "29 more")
+        -- One picker the whole time, and a list already loaded shows again without asking GitHub.
+        H.eq(1, opened)
+        local asked = #vim.split(calls(d), "\n")
+        press("<S-Tab>")
+        H.contains(captured.title, "[Mine open]")
+        H.contains(captured.items[1].text, "You have no open PRs here")
+        H.eq(asked, #vim.split(calls(d), "\n"))
       end)
       _G.Snacks = nil
       reset_gh()
@@ -744,9 +749,7 @@ return {
         H.settle()
         local function press(lhs, text)
           local name = captured.win.input.keys[lhs][1]
-          captured.actions[name].action({ input = { get = function()
-            return text
-          end }, close = function() end })
+          captured.actions[name].action(H.fake_picker(captured, text))
           vim.wait(50)
           H.settle()
         end

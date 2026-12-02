@@ -36,9 +36,38 @@ local function typed(picker)
   return ok and type(text) == "string" and text or ""
 end
 
+--- An open snacks picker, for keys that change it in place:
+---   set(items, title)  show these rows under this title (what's typed still filters)
+---   close()            close it
+---   open()             whether it's still open
+local function handle(picker)
+  return {
+    set = function(items, title)
+      if picker.closed then
+        return
+      end
+      for _, it in ipairs(items) do
+        it.text = it.text or plain(it.chunks)
+      end
+      picker.opts.items = items
+      picker.title = title or picker.title
+      picker:find()
+    end,
+    close = function()
+      if not picker.closed then
+        picker:close()
+      end
+    end,
+    open = function()
+      return not picker.closed
+    end,
+  }
+end
+
 --- Generic select. items: { chunks, text?, preview_lines?, preview_cmd?, ... }
---- opts.keys: { { lhs, desc, run = function(typed_text) } } extra keys in the
---- snacks picker; each closes it and runs with what was typed.
+--- opts.keys: { { lhs, desc, run = function(typed_text, picker?), stay? } } extra keys in
+--- the snacks picker. Each closes it and runs with what was typed; with `stay` it stays
+--- open and run also gets a handle to change it in place (see `handle`).
 --- opts.fallback_items: items only vim.ui.select shows (it has no keys).
 function M.select(items, opts, on_choice)
   opts = opts or {}
@@ -53,6 +82,9 @@ function M.select(items, opts, on_choice)
       actions[name] = {
         action = function(picker)
           local text = typed(picker)
+          if k.stay then
+            return k.run(text, handle(picker))
+          end
           picker:close()
           vim.schedule(function()
             k.run(text)

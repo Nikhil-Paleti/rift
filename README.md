@@ -259,7 +259,8 @@ buffer-local mappings on those keys come back when rift closes.
 `:RiftPR` lists pull requests, opening on your own open ones. `<Tab>` /
 `<S-Tab>` switch between **Mine open**, **Mine closed** (merged and closed),
 **Review requests** (asked of you by name) and **All open**; `:RiftPR mine`,
-`closed`, `review` or `all` opens straight on one. Each view is one
+`closed`, `review` or `all` opens straight on one. In the snacks picker the
+switch happens in place, and each view loads once while it's open. Each view is one
 GitHub search, most recently updated first and capped at `pr.limit` (50), so
 it stays quick in a monorepo with thousands of PRs. Typing filters the rows
 shown; `<C-s>` sends what you typed to GitHub as a search across every PR

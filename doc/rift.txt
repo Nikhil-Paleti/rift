@@ -220,7 +220,8 @@ activity first, at most `pr.limit` (50) rows:
                             to review
   all      All open         everyone's open PRs
 In the snacks picker <Tab> / <S-Tab> switch views (they replace snacks'
-multi-select there). Typing filters the rows shown; <C-s> searches every PR
+multi-select there) without closing it; each view loads once, so going
+back to one is instant. Typing filters the rows shown; <C-s> searches every PR
 on GitHub for what you typed (GitHub filters like `author:alice`,
 `is:merged` and `label:bug` work), and a bare number like `#123` opens that
 PR. With vim.ui.select, searching and the other views are the last rows.

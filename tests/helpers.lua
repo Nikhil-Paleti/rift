@@ -10,6 +10,26 @@ local n = 0
 --- Every vim.notify message of the current test (filled in by run.lua).
 H.notes = {}
 
+--- A stand-in for the open snacks picker that rift's keys get, for the picker opts `opts`
+--- passed to Snacks.picker.pick. `typed` is what's in its search box. Changing it in
+--- place (picker:find) shows up in opts.items and opts.title.
+function H.fake_picker(opts, typed)
+  return {
+    opts = opts,
+    title = opts.title,
+    closed = false,
+    input = { get = function()
+      return typed or ""
+    end },
+    close = function(self)
+      self.closed = true
+    end,
+    find = function(self)
+      opts.title = self.title
+    end,
+  }
+end
+
 local ENV = {
   GIT_AUTHOR_NAME = "Rift Test",
   GIT_AUTHOR_EMAIL = "rift@example.com",

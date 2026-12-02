@@ -278,9 +278,7 @@ return {
         H.contains(captured.items[1].text, "You have no open issues here")
         local function press(lhs, typed)
           local name = captured.win.input.keys[lhs][1]
-          captured.actions[name].action({ input = { get = function()
-            return typed or ""
-          end }, close = function() end })
+          captured.actions[name].action(H.fake_picker(captured, typed))
           vim.wait(50)
           H.settle()
         end
