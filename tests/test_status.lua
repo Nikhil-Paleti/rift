@@ -312,6 +312,36 @@ return {
     end,
   },
   {
+    "jj: V over files in the panel, then S splits just those into a new change",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "extra.txt", "more\n")
+      local v = H.status(dir)
+      local l1, l2 = H.find_line(v, "extra.txt"), H.find_line(v, "notes.txt")
+      H.goto_row(v, "extra.txt")
+      local restore = stub_input("two files")
+      H.keys("V" .. (l2 - l1) .. "jS")
+      restore()
+      H.eq("two files", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("extra.txt\nnotes.txt", H.sh(dir, "jj diff --name-only -r @- 2>/dev/null"))
+      H.eq("src/util.lua", H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"))
+    end,
+  },
+  {
+    "git: V over files in the panel, then s stages them all, across sections",
+    function()
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      local l1, l2 = H.find_line(v, "util.lua"), H.find_line(v, "notes.txt")
+      H.goto_row(v, l1 < l2 and "util.lua" or "notes.txt")
+      H.keys("V" .. math.abs(l2 - l1) .. "js")
+      H.eq("A  notes.txt\nM  src/util.lua", H.sh(dir, "git status --porcelain --untracked-files=all"))
+    end,
+  },
+  {
     "jj: m moves a file into an older change on the branch",
     function()
       if vim.fn.executable("jj") == 0 then

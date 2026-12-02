@@ -191,6 +191,17 @@ function View:install_panel_keys(conflicts)
       end
     end, { buffer = buf, nowait = not prefix, silent = true, desc = "rift: " .. (k.status or k.panel or k.pr) })
   end
+  -- V on files, then a status key: it acts on all of them (see status.run_visual).
+  local status = require("rift.status")
+  for lhs, k in pairs(keys) do
+    if k.status and status.PANEL_VISUAL[k.status] then
+      vim.keymap.set("x", lhs, function()
+        if self.mode == "status" then
+          status.run_visual(self, k.status)
+        end
+      end, { buffer = buf, nowait = true, silent = true, desc = "rift: " .. k.status .. " the selected files" })
+    end
+  end
   for _, lhs in ipairs(dropped) do
     if not keys[lhs] then
       pcall(vim.keymap.del, "n", lhs, { buffer = buf })

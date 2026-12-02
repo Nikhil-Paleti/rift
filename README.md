@@ -138,7 +138,9 @@ In its diff windows, select lines and press `s` (stage or squash), `u`
 (unstage), `x` (discard), or in jj `S` (split) and `m` (move). `<leader>s`,
 `<leader>u` and `<leader>x` do the same for the hunk under the cursor. Inside a
 changed block the whole hunk moves; inside a block of added or removed lines,
-only the lines you selected do. In the commit editor, `:w` or `<C-s>` commits,
+only the lines you selected do. In the panel, `V` over several files and the
+same keys act on all of them: `s` `u` `x` in git, `s` `S` `m` `x` in jj (say,
+`V` `j` `S` splits two files into a new change). In the commit editor, `:w` or `<C-s>` commits,
 `q` cancels and keeps a draft, and `<C-a>` switches to amend.
 
 A conflicted file opens in three panes: ours on the left, the result in the
@@ -223,7 +225,8 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `b` | git: new branch here · jj: set a bookmark here |
 | `S` | jj: split it (makes it `@` and opens the status view) |
 | `P` | the reorder plan for the whole branch, starting on this commit |
-| `n` | jj: new change on top of this one |
+| `n` | jj: new change on top of this one (a branch off it; what's above stays put) |
+| `N` | jj: new change right after this one, inside the chain: what was above it moves onto the new change (`jj new --insert-after`) |
 | `X` | jj: resolve this commit's conflicts in a new change on top |
 | `u` | undo: jj's last operation (a whole plan at once), or git's last change to the branch from its reflog, after asking |
 | `J` `K` | next / previous commit |

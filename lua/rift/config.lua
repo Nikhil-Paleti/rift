@@ -153,6 +153,7 @@ M.defaults = {
       ["P"] = "plan",
       ["b"] = "bookmark",
       ["n"] = "new",
+      ["N"] = "insert", -- jj: jj new --insert-after
       ["C"] = "finish",
       ["A"] = "abort",
       ["u"] = "undo",

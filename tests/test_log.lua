@@ -328,6 +328,19 @@ if vim.fn.executable("jj") == 1 then
       end,
     },
     {
+      "jj: N inserts a new change after a commit, inside its chain",
+      function()
+        local dir = H.jj_repo()
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        H.keys("N")
+        H.settle()
+        H.eq("f1", jj(dir, "log --no-graph -r @- -T description"))
+        H.eq("f2", jj(dir, "log --no-graph -r @+ -T description"), "f2 and up now sit on the new change")
+        H.ok(l:commit_at().wc, "cursor follows the new @")
+      end,
+    },
+    {
       "jj: enter on @ opens the working copy diff",
       function()
         local l = H.open_log(H.jj_repo())

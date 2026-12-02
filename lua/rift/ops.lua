@@ -372,6 +372,25 @@ function M.new(a, c)
   end)
 end
 
+--- jj: a new change right after `c`, inside its chain: what was on top of `c` moves onto
+--- the new change, which becomes @.
+function M.insert_after(a, c)
+  if a.kind ~= "jj" then
+    return util.notify("git has no insert-after: e on the commit below stops a rebase there; commit, then C")
+  end
+  util.spawn(function()
+    a:snapshot()
+    local res = a:run({ "new", "--insert-after", c.id }, true)
+    if res.code ~= 0 then
+      fail("couldn't insert a change after " .. c.short, res)
+    else
+      M.edits[a.root] = nil
+      util.notify("new change after " .. c.short .. "; what was on top of it now sits on the new one")
+    end
+    M.refresh_all()
+  end)
+end
+
 --- Operations a multi-step jj command did, by repo root: { before, after }.
 --- Undo restores `before` while the repo is still at `after`.
 M.groups = {}

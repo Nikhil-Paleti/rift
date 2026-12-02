@@ -638,6 +638,25 @@ local function paths(list)
   end, list)
 end
 
+--- Files picked with V in the panel (sel.files) that `keep` accepts, or nil when the
+--- selection isn't a file pick.
+local function picked(sel, keep)
+  if not (sel and sel.files) then
+    return nil
+  end
+  return vim.tbl_filter(keep, sel.files)
+end
+
+local function in_section(...)
+  local want = {}
+  for _, name in ipairs({ ... }) do
+    want[name] = true
+  end
+  return function(f)
+    return want[f.section] == true
+  end
+end
+
 local function after(view)
   pcall(vim.cmd, "checktime")
   M.load(view, { keep = true })
@@ -650,7 +669,7 @@ end
 local function git_stage(view, sel)
   local a = view.adapter
   util.spawn(function()
-    if sel then
+    if sel and not sel.files then
       local f = view.files[view.current or 0]
       if not (f and (f.section == "unstaged" or f.section == "untracked")) then
         return util.notify("select lines in an unstaged file to stage them")
@@ -674,11 +693,14 @@ local function git_stage(view, sel)
       util.notify(("staged %d %s of %s"):format(n, n == 1 and "hunk" or "hunks", util.basename(f.path)))
       return after(view)
     end
+    local list = picked(sel, in_section("unstaged", "untracked"))
     local f, section = selected_file(view)
+    if list then
+      f, section = nil, nil
+    end
     if f and f.section == "conflicts" and not section then
       return require("rift.conflict").mark_resolved(view, f.path)
     end
-    local list
     if section then
       list = section == "staged" and {} or files_in(view, section)
     elseif f then
@@ -699,7 +721,7 @@ local function git_unstage(view, sel)
   local a = view.adapter
   util.spawn(function()
     local head = view.status_info.head.id
-    if sel then
+    if sel and not sel.files then
       local f = view.files[view.current or 0]
       if not (f and f.section == "staged") then
         return util.notify("select lines in a staged file to unstage them")
@@ -718,8 +740,10 @@ local function git_unstage(view, sel)
       return after(view)
     end
     local f, section = selected_file(view)
-    local list
-    if section == "staged" then
+    local list = picked(sel, in_section("staged"))
+    if list then
+      -- picked with V
+    elseif section == "staged" then
       list = files_in(view, "staged")
     elseif f and f.section == "staged" then
       list = { f }
@@ -763,7 +787,7 @@ end
 local function git_discard(view, sel)
   local a = view.adapter
   util.spawn(function()
-    if sel then
+    if sel and not sel.files then
       local f = view.files[view.current or 0]
       if not (f and f.section == "unstaged" and f.status ~= "D") then
         return util.notify("select lines in an unstaged file to discard them")
@@ -780,8 +804,10 @@ local function git_discard(view, sel)
       return after(view)
     end
     local f, section = selected_file(view)
-    local list
-    if section then
+    local list = picked(sel, in_section("staged", "unstaged", "untracked"))
+    if list then
+      -- picked with V
+    elseif section then
       list = files_in(view, section)
     elseif f then
       list = { f }
@@ -884,11 +910,13 @@ local function jj_move_hunks(view, f, sel, into, label)
   return n
 end
 
-local function jj_whole(view, into, label)
+local function jj_whole(view, into, label, files)
   local a = view.adapter
   local f, section = selected_file(view)
-  local list
-  if section == "wc" then
+  local list = files and vim.tbl_filter(in_section("wc"), files)
+  if list then
+    -- picked with V
+  elseif section == "wc" then
     list = files_in(view, "wc")
   elseif f and f.section == "wc" then
     list = { f }
@@ -920,7 +948,7 @@ local function jj_squash(view, sel)
       return util.warn("@- is immutable (it's on trunk): S splits into a new change instead")
     end
     local n
-    if sel then
+    if sel and not sel.files then
       local f = view.files[view.current or 0]
       if not (f and f.section == "wc" and f.status ~= "D") then
         return util.notify("select lines in a file of @ to squash them")
@@ -930,7 +958,7 @@ local function jj_squash(view, sel)
         util.notify(("squashed %d %s into @- %s"):format(n, n == 1 and "hunk" or "hunks", p and p.short or ""))
       end
     else
-      n = jj_whole(view, "@-", "squash")
+      n = jj_whole(view, "@-", "squash", sel and sel.files)
       if n then
         util.notify(("squashed %d %s into @- %s"):format(n, n == 1 and "file" or "files", p and p.short or ""))
       end
@@ -943,6 +971,10 @@ end
 local function jj_split(view, sel)
   local a = view.adapter
   local f = view.files[view.current or 0]
+  local files = sel and sel.files
+  if files then
+    sel = nil
+  end
   if sel and not (f and f.section == "wc" and f.status ~= "D") then
     return util.notify("select lines in a file of @ to split them out")
   end
@@ -960,7 +992,7 @@ local function jj_split(view, sel)
       if sel then
         n = jj_move_hunks(view, f, sel, "@-", "split")
       else
-        n = jj_whole(view, "@-", "split")
+        n = jj_whole(view, "@-", "split", files)
       end
       if not n then
         a:run({ "undo" }, true)
@@ -976,6 +1008,10 @@ end
 local function jj_move(view, sel)
   local a = view.adapter
   local f = view.files[view.current or 0]
+  local files = sel and sel.files
+  if files then
+    sel = nil
+  end
   if sel and not (f and f.section == "wc" and f.status ~= "D") then
     return util.notify("select lines in a file of @ to move them")
   end
@@ -1000,7 +1036,7 @@ local function jj_move(view, sel)
         if sel then
           n = jj_move_hunks(view, f, sel, item.commit.id, "move")
         else
-          n = jj_whole(view, item.commit.id, "move")
+          n = jj_whole(view, item.commit.id, "move", files)
         end
         if n then
           util.notify(("moved into %s %s"):format(item.commit.short, item.commit.subject or ""))
@@ -1014,7 +1050,7 @@ end
 local function jj_discard(view, sel)
   local a = view.adapter
   util.spawn(function()
-    if sel then
+    if sel and not sel.files then
       local f = view.files[view.current or 0]
       if not (f and f.section == "wc" and f.status ~= "D") then
         return util.notify("select lines in a file of @ to discard them")
@@ -1031,8 +1067,10 @@ local function jj_discard(view, sel)
       return after(view)
     end
     local f, section = selected_file(view)
-    local list
-    if section == "wc" then
+    local list = picked(sel, in_section("wc"))
+    if list then
+      -- picked with V
+    elseif section == "wc" then
       list = files_in(view, "wc")
     elseif f and f.section == "wc" then
       list = { f }
@@ -1176,6 +1214,7 @@ function M.help(view)
     adapter = view.adapter,
     describe = describe,
     extra = {
+      { "V (files)", jj and "select files in the panel, then s / S / m / x on all of them" or "select files in the panel, then s / u / x on all of them" },
       { "v s", jj and "squash the selected lines into @-" or "stage the selected lines" },
       { jj and "v S" or "v u", jj and "split the selected lines into a new change" or "unstage the selected lines" },
       { jj and "v m" or "v x", jj and "move the selected lines into another change" or "discard the selected lines" },
@@ -1185,16 +1224,48 @@ function M.help(view)
   })
 end
 
---- Run a status action by name in the current view.
-function M.run(name)
+--- Run a status action by name in the current view. sel: { files } picked with V in
+--- the panel, or nil.
+function M.run(name, sel)
   local view = require("rift.view").get()
   local a = M.actions[name]
   if not a then
     return util.warn("unknown status action " .. tostring(name))
   end
   if view and view.mode == "status" then
-    a[2](view)
+    a[2](view, sel)
   end
+end
+
+--- Status actions that take files picked with V in the panel.
+M.PANEL_VISUAL = { stage = true, unstage = true, discard = true, stage_all = true, split = true, move = true }
+
+--- A status key pressed in visual mode in the panel: run it on the files the selection
+--- covers. git: s stages, u unstages, x discards (S stages them too). jj: s squashes,
+--- S splits, m moves and x discards them.
+function M.run_visual(view, name)
+  local l1, l2 = vim.fn.line("v"), vim.fn.line(".")
+  if l1 > l2 then
+    l1, l2 = l2, l1
+  end
+  api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+  local files = {}
+  for lnum = l1, l2 do
+    local item = view.line_map and view.line_map[lnum]
+    if item and item.kind == "file" and view.files[item.idx] then
+      files[#files + 1] = view.files[item.idx]
+    end
+  end
+  if #files == 0 then
+    return util.notify("select files in the panel (V, then j / k)")
+  end
+  local jj = view.adapter.kind == "jj"
+  if name == "stage_all" then
+    name = jj and "split" or "stage"
+  elseif jj and name == "unstage" then
+    return util.notify("u undoes in jj; on selected files: s squashes, S splits, m moves, x discards")
+  end
+  M.run(name, { files = files })
 end
 
 --- Toggle a section open or closed.

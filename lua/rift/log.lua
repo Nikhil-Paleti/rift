@@ -43,7 +43,8 @@ end
 M.actions = {
   open = { "open the commit's diff", function(l) l:open_diff() end },
   edit = { "edit this commit", function(l) l:edit() end },
-  new = { util.by_kind(nil, "new change on top"), function(l) l:new_change() end },
+  new = { util.by_kind(nil, "new change on top (a branch off it)"), function(l) l:new_change() end },
+  insert = { util.by_kind(nil, "new change after it, inside the chain (what's above moves on top)"), function(l) l:with(function(c) ops.insert_after(l.adapter, c) end) end },
   finish = { "finish the edit", function(l) ops.finish(l.adapter) end },
   abort = { "abort the edit", function(l) ops.abort(l.adapter) end },
   undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last jj operation (any, not just rift's)"), function(l) ops.undo(l.adapter) end },
@@ -82,7 +83,7 @@ local VISUAL = {
 }
 
 local HELP_GROUPS = {
-  { "Commits", { "open", "edit", "new", "menu", "copy", "next", "prev" } },
+  { "Commits", { "open", "edit", "new", "insert", "menu", "copy", "next", "prev" } },
   { "Rewriting", { "describe", "squash", "drop", "rebase", "cherry_pick", "split", "plan", "bookmark" } },
   { "Editing", { "finish", "abort", "resolve", "undo" } },
   { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "close", "help" } },
@@ -878,8 +879,11 @@ function Log:menu()
     self:edit()
   end)
   if a.kind == "jj" then
-    add("n", "new change on top", function()
+    add("n", "new change on top (a branch off it)", function()
       ops.new(a, c)
+    end)
+    add("N", "new change after it, inside the chain", function()
+      ops.insert_after(a, c)
     end)
     if c.conflict then
       add("X", "resolve its conflicts", function()
