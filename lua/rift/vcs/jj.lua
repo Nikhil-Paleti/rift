@@ -204,7 +204,108 @@ function Jj:previews(list)
   return out
 end
 
+--- The git directory when this repo is colocated (jj's commits are git commits
+--- there), else false.
+function Jj:colocated_git()
+  if self.git_dir == nil then
+    self.git_dir = false
+    local f = io.open(self.root .. "/.jj/repo/store/git_target", "r")
+    local target = f and vim.trim(f:read("*a") or "") or ""
+    if f then
+      f:close()
+    end
+    if target ~= "" then
+      if target:sub(1, 1) ~= "/" then
+        target = self.root .. "/.jj/repo/store/" .. target
+      end
+      local real, git = vim.uv.fs_realpath(target), vim.uv.fs_realpath(self.root .. "/.git")
+      if real and git and real == git then
+        self.git_dir = git
+      end
+    end
+  end
+  return self.git_dir
+end
+
+--- One object from a `git cat-file --batch` reply at `pos`: its type and body, or
+--- false when git says it's missing; and where the next one starts.
+local function batch_object(out, pos)
+  local typ, size, after = out:match("^%x+ (%a+) (%d+)\n()", pos)
+  if not typ then
+    local nl = out:find("\n", pos, true)
+    return false, nl and nl + 1 or #out + 1
+  end
+  size = tonumber(size)
+  return { type = typ, body = out:sub(after, after + size - 1) }, after + size + 1
+end
+
+--- The mode of `name` in a raw git tree, or nil when it isn't there.
+local function tree_mode(body, name)
+  local i = 1
+  while i <= #body do
+    local sp = body:find(" ", i, true)
+    local nul = sp and body:find("\0", sp, true)
+    if not nul then
+      return nil
+    end
+    if body:sub(sp + 1, nul - 1) == name then
+      return body:sub(i, sp - 1)
+    end
+    i = nul + 21
+  end
+end
+
+--- A file at a commit, read with git in a colocated repo: every jj call loads all
+--- bookmarks first (a second or more with 100k of them), git reads three objects.
+--- Returns the content, or nil and true when there's no such file, or nothing
+--- when jj should answer (not colocated, not a commit id, a conflict, a submodule).
+function Jj:git_show(id, path)
+  if #id ~= 40 or not id:match("^%x+$") or path == "" or path:find("[\n%z]") then
+    return
+  end
+  local dir = self:colocated_git()
+  if not dir then
+    return
+  end
+  local parent, base = path:match("^(.*)/([^/]+)$")
+  base = base or path
+  local tree = parent and (id .. ":" .. parent) or (id .. "^{tree}")
+  local res = util.system({ "git", "--git-dir", dir, "cat-file", "--batch" }, { stdin = table.concat({ id, tree, id .. ":" .. path, "" }, "\n") })
+  if res.code ~= 0 then
+    return
+  end
+  local commit, folder, file, pos
+  commit, pos = batch_object(res.stdout, 1)
+  folder, pos = batch_object(res.stdout, pos)
+  file = batch_object(res.stdout, pos)
+  if not commit or commit.type ~= "commit" then
+    return
+  end
+  local head = "\n" .. (commit.body:match("^(.-)\n\n") or commit.body)
+  if head:find("\njj:trees ", 1, true) then
+    return -- a conflicted commit: its git tree isn't what jj shows
+  end
+  if folder == false then
+    return nil, true
+  end
+  if not folder or folder.type ~= "tree" then
+    return
+  end
+  local mode = tree_mode(folder.body, base)
+  if not mode then
+    return nil, true
+  elseif mode == "120000" then
+    return "" -- jj shows a symlink as nothing
+  elseif (mode == "100644" or mode == "100755") and file and file.type == "blob" then
+    return file.body
+  end
+end
+
 function Jj:show(id, path)
+  local content, absent = self:git_show(id, path)
+  if content or absent then
+    return content
+  end
   local res = self:run({ "file", "show", "-r", id, "--", fileset(path) })
   if res.code ~= 0 then
     return nil
