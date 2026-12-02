@@ -845,6 +845,42 @@ local cases = {
     end,
   },
   {
+    "the output pane prints the exact command under each result, with how long it took",
+    function()
+      local dir = H.jj_repo()
+      H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature")
+      jj(dir, "git fetch")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ feature")
+      H.keys("f")
+      H.settle()
+      local e = entries(dir)[#entries(dir)]
+      H.eq("jj git fetch -b exact:feature --remote exact:origin", e.cmd)
+      H.ok(e.secs and e.secs >= 0, "it timed the run")
+      local side = table.concat(H.side_lines(s), "\n")
+      H.contains(side, "$ jj git fetch -b exact:feature --remote exact:origin")
+      H.ok(side:find("✓ fetch feature@origin · [^\n]* · %d+%.%ds"), "the result line ends with the time:\n" .. side)
+      -- ⏎ on the command line opens the full output, headed by what really ran.
+      vim.api.nvim_set_current_win(s.swin)
+      for lnum, l in ipairs(H.side_lines(s)) do
+        if l:find("$ jj git fetch", 1, true) then
+          vim.api.nvim_win_set_cursor(s.swin, { lnum, 0 })
+        end
+      end
+      H.keys("<CR>")
+      local float = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      H.ok(float[1]:find("GIT_CONFIG_VALUE_%d=%-%-no%-tags"), float[1])
+      H.contains(float[1], "jj --no-pager --color=never -R " .. dir .. " git fetch -b exact:feature --remote exact:origin")
+      H.ok(float[2]:match("^took %d"), "the float says how long it took: " .. float[2])
+      -- Words with spaces or quotes come out quoted, ready to paste.
+      local out = require("rift.output")
+      H.eq([[git commit -m 'it'\''s done' --all '']], out.shell_join({ "git", "commit", "-m", "it's done", "--all", "" }))
+      H.eq("0.4s", out.elapsed({ started = 0, secs = 0.4 }))
+      H.eq("2m 05s", out.elapsed({ started = 0, secs = 125 }))
+    end,
+  },
+  {
     "jj and git: f fetches the branch without listing the remote's tags",
     function()
       for _, kind in ipairs({ "jj", "git" }) do

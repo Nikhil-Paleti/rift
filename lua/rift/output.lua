@@ -141,6 +141,29 @@ function M.summarize(kind, res)
   return "done"
 end
 
+--- argv as one line you could paste in a shell.
+function M.shell_join(argv)
+  local out = {}
+  for i, w in ipairs(argv) do
+    out[i] = w:match("^[%w%._/:@%%+=,-]+$") and w or "'" .. w:gsub("'", [['\'']]) .. "'"
+  end
+  return table.concat(out, " ")
+end
+
+--- How long an entry ran, or has been running: "0.4s", "12s", "2m 05s".
+function M.elapsed(entry)
+  if not entry.started then
+    return nil
+  end
+  local s = entry.secs or (vim.uv.hrtime() - entry.started) / 1e9
+  if s < 10 then
+    return ("%.1fs"):format(s)
+  elseif s < 60 then
+    return ("%ds"):format(s)
+  end
+  return ("%dm %02ds"):format(s / 60, s % 60)
+end
+
 local function current_tab_shows_output()
   local s = require("rift.screen").get()
   return s and s.kind == "branches"
@@ -162,7 +185,9 @@ function M.run(a, label, args, opts)
   local root = a.root
   M.entries[root] = M.entries[root] or {}
   local list = M.entries[root]
-  local entry = { time = os.date("%H:%M"), label = label, running = true, cmd = a.kind .. " " .. table.concat(args, " ") }
+  -- entry.cmd: the command as you'd type it; entry.exact: what really ran,
+  -- with every flag rift adds and the environment it sets, ready to paste.
+  local entry = { time = os.date("%H:%M"), label = label, running = true, started = vim.uv.hrtime(), cmd = a.kind .. " " .. M.shell_join(args) }
   list[#list + 1] = entry
   while #list > MAX do
     table.remove(list, 1)
@@ -170,12 +195,18 @@ function M.run(a, label, args, opts)
   tick()
   emit(root, "change")
   local function exec(argv)
-    entry.cmd = a.kind .. " " .. table.concat(argv, " ")
+    entry.cmd = a.kind .. " " .. M.shell_join(argv)
     local cmd = a.kind == "jj" and a:cmd(argv, opts.snapshot ~= false) or a:cmd(argv)
     local env = { GIT_TERMINAL_PROMPT = "0", GIT_EDITOR = "true" }
+    local set = {}
     for k, v in pairs(opts.env or {}) do
       env[k] = v
     end
+    for k, v in pairs(env) do
+      set[#set + 1] = k .. "=" .. M.shell_join({ v })
+    end
+    table.sort(set)
+    entry.exact = table.concat(set, " ") .. " " .. M.shell_join(cmd)
     return util.system(cmd, { cwd = root, env = env })
   end
   local res = exec(args)
@@ -195,6 +226,7 @@ function M.run(a, label, args, opts)
     res.stderr = table.concat(notes, "\n") .. "\n" .. (res.stderr or "")
   end
   entry.running = false
+  entry.secs = (vim.uv.hrtime() - entry.started) / 1e9
   entry.ok = res.code == 0
   local note = opts.finish and opts.finish(res)
   entry.note = note or M.summarize(opts.kind, res)
@@ -216,7 +248,10 @@ function M.show(entry)
   if not entry then
     return
   end
-  local lines = { "$ " .. entry.cmd, "" }
+  local lines = { "$ " .. (entry.exact or entry.cmd), "" }
+  if entry.started then
+    table.insert(lines, 2, (entry.running and "running for " or "took ") .. M.elapsed(entry))
+  end
   vim.list_extend(lines, entry.lines or { entry.running and "running…" or "(no output)" })
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
