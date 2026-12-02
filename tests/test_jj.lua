@@ -153,6 +153,44 @@ return {
     end,
   },
   {
+    "jj: file history picks up an unsaved edit, and leaves @ out when it doesn't touch the file",
+    function()
+      local dir = H.jj_repo()
+      vim.cmd("cd " .. dir)
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 9\nend\nreturn M\n")
+      vim.cmd("edit src/app.lua")
+      vim.cmd("RiftHistory")
+      H.settle()
+      local v = H.view()
+      H.eq("history", v.mode)
+      H.ok(v.history.entries[1].worktree, "@ comes first: " .. vim.inspect(v.history.entries[1]))
+      H.eq(v.adapter.wc, v.history.entries[1].id)
+      H.contains(H.panel_lines(v), "f1")
+      H.contains(H.buf_text(v.wins.right), "return 9")
+      vim.cmd("RiftClose")
+      vim.cmd("edit docs/guide.md")
+      vim.cmd("RiftHistory")
+      H.settle()
+      v = H.view()
+      for _, e in ipairs(v.history.entries) do
+        H.ok(not e.worktree, "@ doesn't touch docs/guide.md")
+      end
+    end,
+  },
+  {
+    "jj: a range to @ resolves alongside the snapshot and still sees an unsaved edit",
+    function()
+      local dir = H.jj_repo()
+      H.write(dir, "docs/guide.md", "changed\n")
+      local v = H.open(dir, "@-..@")
+      H.eq(nil, v.resolved.right, "@ stays the editable working copy")
+      H.eq(v.adapter.wc, H.sh(dir, "jj log --no-graph --ignore-working-copy -r @ -T commit_id 2>/dev/null"))
+      H.contains(H.panel_lines(v), "guide.md")
+      v = H.open(dir, "@--..@-")
+      H.ok(v.resolved.right ~= nil, "@- is a commit, not the working copy")
+    end,
+  },
+  {
     "jj completion offers bookmarks",
     function()
       vim.cmd("cd " .. H.jj_repo())

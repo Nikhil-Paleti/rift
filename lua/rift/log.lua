@@ -321,12 +321,17 @@ function Log:refresh(opts)
   local keep_key = keep and key(self.adapter, keep)
   util.spawn(function()
     local a = self.adapter
-    local ok, err = a:snapshot()
-    if not ok then
-      self.error = err
-      return self:render()
+    -- jj snapshots in the graph call itself (one jj call fewer); with a revset of the
+    -- user's own, snapshot first so @ in it means the current working copy.
+    local together = a.kind == "jj" and not self.revs
+    if not together then
+      local ok, err = a:snapshot()
+      if not ok then
+        self.error = err
+        return self:render()
+      end
     end
-    local rows, info = a:graph({ all = self.all, revs = self.revs })
+    local rows, info = a:graph({ all = self.all, revs = self.revs, snapshot = together })
     local state = ops.state(a)
     local branch = a.kind == "git" and a:current_name() or nil
     if gen ~= self.gen or not self:valid() then

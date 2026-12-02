@@ -6,6 +6,7 @@
 --     merge_base = true }                                  (from the merge base)
 --   { kind = "commit", id = "<id>", short = "kpqx", subject = "..." }
 local config = require("rift.config")
+local util = require("rift.util")
 
 local M = {}
 
@@ -82,7 +83,25 @@ end
 --- Resolve a spec to commit ids. Runs in a coroutine.
 ---@return table? resolved, string? err
 function M.resolve(a, spec)
-  local ok, err = a:snapshot()
+  local ok, err
+  local early -- jj: a range's sides resolve while the snapshot runs (each call costs)
+  if a.kind == "jj" and spec.kind == "range" then
+    local res = util.all({
+      function()
+        return { a:snapshot() }
+      end,
+      function()
+        return { a:resolve(spec.left, { moves = true }) }
+      end,
+      function()
+        return spec.right and { a:resolve(spec.right, { moves = true }) } or {}
+      end,
+    })
+    ok, err = (res[1] or {})[1], (res[1] or {})[2]
+    early = { res[2] or {}, res[3] or {} }
+  else
+    ok, err = a:snapshot()
+  end
   if not ok then
     return nil, err
   end
@@ -94,14 +113,32 @@ function M.resolve(a, spec)
     r.right_label = r.wc_label
     r.title = { { a.kind == "jj" and "@-" or "HEAD", "RiftRev" }, { " → ", "RiftArrow" }, { r.wc_label, "RiftRev" } }
   elseif spec.kind == "range" then
-    local left, lerr = a:resolve(spec.left)
+    -- Both sides resolve at once. A side that is @ or above it resolves again now
+    -- that the snapshot has rewritten those commits.
+    local revs = { spec.left, spec.right }
+    local function side(i)
+      local e = early and early[i]
+      if e and e[3] == "wc" then
+        return { a.wc } -- it was @: the snapshot's @ now
+      end
+      return (e and not e[3]) and e or { a:resolve(revs[i]) }
+    end
+    local res = util.all({
+      function()
+        return side(1)
+      end,
+      function()
+        return revs[2] and side(2) or {}
+      end,
+    })
+    local left, lerr = (res[1] or {})[1], (res[1] or {})[2]
     if not left then
       return nil, lerr
     end
     local right
     if spec.right then
       local rerr
-      right, rerr = a:resolve(spec.right)
+      right, rerr = (res[2] or {})[1], (res[2] or {})[2]
       if not right then
         return nil, rerr
       end

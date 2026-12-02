@@ -1085,12 +1085,16 @@ function View:load_history(path, opts)
   self:render()
   util.spawn(function()
     local a = self.adapter
-    local ok, err = a:snapshot()
-    if not ok then
-      self.error = err
-      return self:render()
+    -- jj snapshots in the history call itself.
+    local together = a.kind == "jj"
+    if not together then
+      local ok, err = a:snapshot()
+      if not ok then
+        self.error = err
+        return self:render()
+      end
     end
-    local entries, info = a:history(path, { all = self.history_all })
+    local entries, info = a:history(path, { all = self.history_all, snapshot = together })
     if gen ~= self.gen or not self:valid() then
       return
     end
