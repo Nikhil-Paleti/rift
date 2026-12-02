@@ -26,6 +26,18 @@ local function entries(dir)
   return require("rift.output").list(dir)
 end
 
+--- Highlight groups drawn on the screen line under the cursor.
+local function cursor_hls(s)
+  local row = api.nvim_win_get_cursor(s.win)[1] - 1
+  local out = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(s.buf, require("rift.panel").ns, { row, 0 }, { row, -1 }, { details = true })) do
+    if m[4].hl_group then
+      out[#out + 1] = m[4].hl_group
+    end
+  end
+  return out
+end
+
 --- Add `n` remote branches origin/user/topic-1 … topic-n (and origin/zeta-special)
 --- straight into the ref store, like a monorepo remote nobody checked out.
 local function many_remote(dir, n)
@@ -305,6 +317,37 @@ local cases = {
       -- Fetching everything makes the list stale, so it goes.
       menu("F", "a")
       H.eq(nil, require("rift.names").read(require("rift.vcs").detect(dir), { "origin" }).origin)
+    end,
+  },
+  {
+    "git: Show all remote lists names the last refresh saw, lighter until fetched; f fetches one",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main feature && git fetch -q origin")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b newone && git commit -q --allow-empty -m on-newone && git push -q origin newone")
+      local s = H.screen(dir)
+      menu("F", "n")
+      H.screen_goto(s, "Show all remote")
+      H.keys("<CR>")
+      H.contains(H.screen_lines(s), "Remote origin 3")
+      H.screen_goto(s, "⇡ origin/newone")
+      local r = s:item_at().ref
+      H.ok(r.unfetched, "newone is listed as not fetched")
+      H.contains(cursor_hls(s), "RiftUnfetched")
+      H.contains(H.side_lines(s), "not fetched yet · f fetches it")
+      -- Nothing to check out or diff until it's fetched.
+      H.keys("<CR>")
+      H.contains(H.notes, "origin/newone isn't fetched yet: f fetches it")
+      H.keys("f")
+      H.settle()
+      H.screen_goto(s, "⇡ origin/newone")
+      H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
+      H.not_contains(cursor_hls(s), "RiftUnfetched")
+      H.contains(cursor_hls(s), "RiftRev")
+      H.screen_goto(s, "⇡ origin/feature")
+      H.contains(cursor_hls(s), "RiftRev")
     end,
   },
   {
@@ -600,6 +643,31 @@ local cases = {
       H.not_contains(vim.split(names, "\n"), "b@origin")
       H.not_contains(vim.split(names, "\n"), "c@origin")
       H.contains(vim.split(names, "\n"), "a@origin")
+    end,
+  },
+  {
+    "jj: Show all remote lists names the last refresh saw, lighter until fetched; f fetches one",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature")
+      jj(dir, "git fetch")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b newone && git commit -q --allow-empty -m on-newone && git push -q origin newone")
+      local s = H.screen(dir)
+      menu("F", "n")
+      H.screen_goto(s, "Show all remote")
+      H.keys("<CR>")
+      H.screen_goto(s, "⇡ newone@origin")
+      H.ok(s:item_at().ref.unfetched, "newone is listed as not fetched")
+      H.contains(cursor_hls(s), "RiftUnfetched")
+      H.keys("<CR>")
+      H.contains(H.notes, "newone@origin isn't fetched yet: f fetches it")
+      H.keys("f")
+      H.settle()
+      H.screen_goto(s, "⇡ newone@origin")
+      H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
+      H.contains(cursor_hls(s), "RiftRev")
     end,
   },
   {

@@ -166,7 +166,7 @@ In the branches view (`:RiftBranches` or `3`):
 | `F` | fetch menu: `F` fetches trunk and the branches you track, `a` everything (slow on a big remote), `n` refreshes the remote branch names with `git ls-remote` (no commits) and drops deleted ones; pull rebasing, pull fast-forward only | same: `F` trunk and tracked bookmarks, `a` `jj git fetch --all-remotes`, `n` names only (jj has no pull) |
 | `d` | diff your work against it from the merge base | same |
 | `O` | go to the output pane; `<CR>` there shows a command's full output | same |
-| `W` | show all remote branches, by name only (or `<CR>` on **Show all remote**); again for just yours | same |
+| `W` | show all remote branches, by name only (or `<CR>` on **Show all remote**); again for just yours. Branches the last names refresh (`F` then `n`) saw but you haven't fetched show in a lighter color; `f` fetches one | same |
 | `/` | search the list; once all remote branches show, every one of them; `<Esc>` clears | same |
 | `u` `y` `<Tab>` | undo, copy the name, fold a section | same |
 

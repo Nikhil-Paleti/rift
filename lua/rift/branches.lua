@@ -7,12 +7,15 @@
 -- "Show all remote" (or W) adds every other remote branch by name only, with
 -- no per-branch commit reads, and / searches whatever is loaded. Those rows
 -- get their date and subject a page at a time, only once they're drawn.
+-- Branches the last names refresh (n in the fetch menu) saw on the remote but
+-- that aren't fetched yet show there too, marked "not fetched": f fetches one.
 local api = vim.api
 local util = require("rift.util")
 local ops = require("rift.ops")
 local screen = require("rift.screen")
 local output = require("rift.output")
 local remote = require("rift.remote")
+local names = require("rift.names")
 
 local M = {}
 
@@ -118,6 +121,34 @@ local function git_all_remotes(a, remotes, tracked)
   return by
 end
 
+--- Add the branches the last names refresh saw on each remote that aren't
+--- fetched: `all` is remote -> rows; shape(remote, branch) makes a row's names.
+local function add_unfetched(a, remotes, all, shape)
+  for rem, saved in pairs(names.read(a, remotes)) do
+    local list = all[rem] or {}
+    all[rem] = list
+    local have = {}
+    for _, r in ipairs(list) do
+      have[r.branch] = true
+    end
+    local added = false
+    for _, e in ipairs(saved.names) do
+      if not have[e[1]] then
+        local r = shape(rem, e[1])
+        r.kind, r.remote, r.branch = "remote", rem, e[1]
+        r.lazy, r.dated, r.unfetched = true, true, true
+        list[#list + 1] = r
+        added = true
+      end
+    end
+    if added then
+      table.sort(list, function(x, y)
+        return x.branch < y.branch
+      end)
+    end
+  end
+end
+
 local function load_git(self)
   local a = self.adapter
   local remotes = remote.remotes(a)
@@ -201,6 +232,9 @@ local function load_git(self)
   local all
   if self.all then
     all = git_all_remotes(a, remotes, tracked)
+    add_unfetched(a, remotes, all, function(rem, branch)
+      return { full = ("refs/remotes/%s/%s"):format(rem, branch), name = rem .. "/" .. branch }
+    end)
   end
   self.data = { locals = locals, remotes = groups, tags = tags, all = all, shown = shown, has_remotes = #remotes > 0 }
 end
@@ -363,6 +397,9 @@ local function load_jj(self)
   local all
   if self.all then
     all = jj_all_remotes(res[3] or { code = 1, stderr = "jj bookmark list failed" }, by_name)
+    add_unfetched(a, remote.remotes(a), all, function(rem, branch)
+      return { full = branch .. "@" .. rem, name = branch .. "@" .. rem, local_name = by_name[branch] and branch or nil }
+    end)
     for rem in pairs(all) do
       if not by_remote[rem] then
         by_remote[rem] = {}
@@ -395,6 +432,9 @@ end
 
 --- The commit a names-only row points at, looked up the first time it's needed.
 function Branches:ensure_id(r)
+  if r.unfetched then
+    return nil
+  end
   if r.id or not r.lazy or self.adapter.kind ~= "jj" then
     return r.id
   end
@@ -546,7 +586,7 @@ local function trunc(s, n)
 end
 
 local function right_of(r)
-  if r.lazy and not r.dated then
+  if r.unfetched or (r.lazy and not r.dated) then
     return {}
   end
   local out = {}
@@ -570,7 +610,9 @@ function Branches:row(b, r)
   local a = self.adapter
   local chunks = { r.head and { "▎", "RiftAccent" } or { " " } }
   local icon = r.kind == "local" and "⎇" or r.kind == "tag" and "◆" or "⇡"
-  vim.list_extend(chunks, { { icon .. " ", "RiftKey" }, { r.name, r.head and "RiftStrong" or "RiftRev" }, { "  " } })
+  -- A remote branch known only by name (not fetched) is drawn lighter.
+  local name_hl = r.head and "RiftStrong" or r.unfetched and "RiftUnfetched" or "RiftRev"
+  vim.list_extend(chunks, { { icon .. " ", r.unfetched and "RiftUnfetched" or "RiftKey" }, { r.name, name_hl }, { "  " } })
   if r.kind == "local" then
     if r.conflict then
       chunks[#chunks + 1] = { "conflict", "RiftStatusX" }
@@ -587,7 +629,9 @@ function Branches:row(b, r)
       chunks[#chunks + 1] = { a.kind == "jj" and "not on a remote" or "no upstream", "RiftDim" }
     end
   elseif r.kind == "remote" then
-    if a.kind == "jj" then
+    if r.unfetched then
+      -- Nothing here: its lighter name says it isn't fetched.
+    elseif a.kind == "jj" then
       chunks[#chunks + 1] = { r.tracked and "tracked" or "not tracked", "RiftDim" }
     elseif r.local_name then
       chunks[#chunks + 1] = { "← " .. r.local_name, "RiftDim" }
@@ -763,6 +807,9 @@ function Branches:render_side()
     local lines, marks, map = {}, {}, {}
     if r then
       side_line(lines, marks, { { " " }, { r.name, "RiftStrong" } })
+      if r.unfetched then
+        side_line(lines, marks, { { "   " }, { "not fetched yet · f fetches it", "RiftDim" } })
+      end
       for _, c in ipairs(commits) do
         side_line(lines, marks, { { "   " }, { c.short, "RiftHash" }, { " " }, { c.subject ~= "" and c.subject or "(no description)", c.subject ~= "" and "RiftFile" or "RiftDim" } })
       end
@@ -818,6 +865,14 @@ function Branches:selected(kinds)
   return r
 end
 
+--- A row the remote has but that isn't fetched: nothing to check out or diff yet.
+local function unfetched(r)
+  if r and r.unfetched then
+    util.notify(r.name .. " isn't fetched yet: f fetches it")
+    return true
+  end
+end
+
 local function fail(what, res)
   require("rift.editor").fail(what, res)
   return false
@@ -868,7 +923,7 @@ function Branches:checkout()
     return self:on_cursor()
   end
   local r = self:selected()
-  if not r then
+  if not r or unfetched(r) then
     return
   end
   local a = self.adapter
@@ -909,7 +964,7 @@ function Branches:edit()
     return self:checkout()
   end
   local r = self:selected()
-  if not r then
+  if not r or unfetched(r) then
     return
   end
   util.spawn(function()
@@ -946,6 +1001,9 @@ function Branches:new_branch()
   end
   local it = self:item_at()
   local from = it and it.kind == "ref" and it.ref or nil
+  if unfetched(from) then
+    return
+  end
   local base = from and from.name or "HEAD"
   local default = from and from.kind == "remote" and from.branch or nil
   screen.input(("New branch from %s: "):format(base), default, function(name)
@@ -1042,7 +1100,7 @@ end
 
 function Branches:track()
   local r = self:selected()
-  if not r then
+  if not r or unfetched(r) then
     return
   end
   local a = self.adapter
@@ -1163,7 +1221,7 @@ end
 
 function Branches:diff()
   local r = self:selected()
-  if not r then
+  if not r or unfetched(r) then
     return
   end
   local left = r.kind == "local" and r.name or r.full
