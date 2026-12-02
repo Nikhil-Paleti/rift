@@ -593,14 +593,17 @@ local cases = {
       H.settle()
       H.eq(jj(dir, "log --no-graph -r feature -T commit_id"), H.sh(bare, "git rev-parse feature"))
       H.contains(H.screen_lines(s), "⎇ feature  → feature@origin")
-      H.contains(H.screen_lines(s), "⇡ feature@origin  tracked")
+      H.contains(H.screen_lines(s), "Tracked on origin 1\n ⇡ feature@origin")
       H.contains(H.side_lines(s), "✓ push feature to origin")
-      -- Untrack and track again from the remote row.
+      -- Untrack it from the remote row: it leaves the tracked section (untracked ones
+      -- only show after W). t on the bookmark tracks it again.
       H.screen_goto(s, "⇡ feature@origin")
       H.keys("t")
-      H.contains(H.screen_lines(s), "⇡ feature@origin  not tracked")
+      H.not_contains(H.screen_lines(s), "⇡ feature@origin")
+      H.contains(H.screen_lines(s), "⎇ feature  feature@origin not tracked")
+      H.screen_goto(s, "⎇ feature")
       H.keys("t")
-      H.contains(H.screen_lines(s), "⇡ feature@origin  tracked")
+      H.contains(H.screen_lines(s), "Tracked on origin 1\n ⇡ feature@origin")
       menu("F", "F")
       H.ok(entries(dir)[#entries(dir)].ok, "fetch ran")
     end,
@@ -695,7 +698,7 @@ local cases = {
     end,
   },
   {
-    "jj: Show all remote lists names the last refresh saw, lighter until fetched; f fetches one",
+    "jj: W lists every bookmark on the remote, untracked ones lighter until fetched; f fetches and tracks one",
     function()
       local dir = H.jj_repo()
       local bare = H.bare_remote(dir, true)
@@ -704,9 +707,11 @@ local cases = {
       local other = H.tmpdir("other")
       H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b newone && git commit -q --allow-empty -m on-newone && git push -q origin newone")
       local s = H.screen(dir)
-      menu("F", "n")
-      H.screen_goto(s, "Show all remote")
-      H.keys("<CR>")
+      H.not_contains(H.screen_lines(s), "newone")
+      H.contains(H.screen_lines(s), "W shows every bookmark on the remote")
+      H.keys("W") -- asks the remote for its names, then lists the untracked ones
+      H.settle()
+      H.contains(H.screen_lines(s), "Untracked on origin")
       H.screen_goto(s, "⇡ newone@origin")
       H.ok(s:item_at().ref.unfetched, "newone is listed as not fetched")
       H.contains(cursor_hls(s), "RiftUnfetched")
@@ -714,6 +719,9 @@ local cases = {
       H.contains(H.notes, "newone@origin isn't fetched yet: f fetches it")
       H.keys("f")
       H.settle()
+      -- Fetched and tracked: a bookmark of yours, and in the tracked section.
+      H.contains(H.screen_lines(s), "⎇ newone")
+      H.contains(H.screen_lines(s), "⇡ newone@origin")
       H.screen_goto(s, "⇡ newone@origin")
       H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
       H.contains(cursor_hls(s), "RiftRev")
@@ -730,12 +738,15 @@ local cases = {
       H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m theirs && git push -q origin feature")
       local s = H.screen(dir)
       menu("F", "n")
+      H.keys("W")
+      H.settle()
       H.contains(H.screen_lines(s), "⇡ feature@origin  not tracked ↓")
       H.not_contains(H.screen_lines(s), "trunk ↓")
       H.screen_goto(s, "⇡ feature@origin")
       H.keys("f")
       H.settle()
       H.not_contains(H.screen_lines(s), "not tracked ↓")
+      H.contains(H.screen_lines(s), "Tracked on origin 1\n ⇡ feature@origin")
     end,
   },
   {
@@ -765,7 +776,9 @@ local cases = {
       H.ok(e and e.ok, "the fetch ran")
       H.eq("fetch feature@origin", e.label)
       H.contains(H.side_lines(s), "✓ fetch feature@origin")
-      -- A remote row fetches itself.
+      -- A remote row fetches itself (main isn't tracked here, so W lists it first).
+      H.keys("W")
+      H.settle()
       H.screen_goto(s, "⇡ main@origin")
       H.keys("f")
       H.settle()
@@ -807,7 +820,7 @@ local cases = {
     end,
   },
   {
-    "jj: only your bookmarks load; Show all remote and / reach every remote bookmark",
+    "jj: only your bookmarks load; W and / reach every remote bookmark",
     function()
       local dir = H.jj_repo()
       H.bare_remote(dir, true)
@@ -816,12 +829,13 @@ local cases = {
       local s = H.screen(dir)
       local lines = H.screen_lines(s)
       H.contains(lines, "Bookmarks 2")
-      H.contains(lines, "Show all remote")
+      H.contains(lines, "W shows every bookmark on the remote")
       H.not_contains(lines, "topic-")
       lines = search(s, "zeta")
-      H.contains(lines, "Nothing you have matches")
-      H.screen_goto(s, "Show all remote")
+      H.contains(lines, "Nothing you have matches · W lists every bookmark on the remote")
+      H.screen_goto(s, "W shows every bookmark")
       H.keys("<CR>")
+      H.settle()
       lines = H.screen_lines(s)
       H.contains(lines, "⇡ zeta-special@origin  not tracked")
       H.screen_goto(s, "⇡ zeta-special@origin")
@@ -829,7 +843,7 @@ local cases = {
       H.ok(s:item_at().ref.date and s:item_at().ref.id, "a drawn row has its date and commit")
       H.not_contains(lines, "topic-")
       H.keys("<Esc>")
-      H.contains(H.screen_lines(s), "Remote origin 501")
+      H.contains(H.screen_lines(s), "Untracked on origin 501")
       search(s, "topic-77")
       H.screen_goto(s, "⇡ user/topic-77@origin")
       -- Names only: the commit is looked up when it's needed.

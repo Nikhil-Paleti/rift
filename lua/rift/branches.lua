@@ -474,6 +474,7 @@ local JJ_DATES = table.concat({
   'if(normal_target, normal_target.commit_id(), "")',
   'if(normal_target, normal_target.committer().timestamp().ago(), "")',
   'if(normal_target, normal_target.description().first_line(), "")',
+  'if(normal_target, normal_target.change_id().short(8), "")',
 }, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
 
 local function jj_dates(a, rows)
@@ -488,9 +489,9 @@ local function jj_dates(a, rows)
   local out = {}
   for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
     rec = rec:gsub("^\n+", "")
-    local name, rem, id, date, subject = unpack(vim.split(rec, SEP, { plain = true }))
+    local name, rem, id, date, subject, short = unpack(vim.split(rec, SEP, { plain = true }))
     if name and rem and rem ~= "" then
-      out[name .. "@" .. rem] = { id = id ~= "" and id or nil, date = date, subject = subject }
+      out[name .. "@" .. rem] = { id = id ~= "" and id or nil, date = date, subject = subject, short = short ~= "" and short or nil }
     end
   end
   return out
@@ -508,6 +509,7 @@ function Branches:fill_dates(rows)
         r.date = util.short_ago(g.date)
         r.subject = g.subject ~= "" and g.subject or nil
         r.id = r.id or g.id
+        r.short = r.short or g.short
       end
     end
     if self:valid() then
@@ -607,6 +609,18 @@ end
 function Branches:widen()
   self.all = not self.all
   self.limit = {}
+  if self.all and self.adapter.kind == "jj" then
+    -- Every bookmark name on the remote right now (no commits), then show them.
+    local a = self.adapter
+    return util.spawn(function()
+      remote.refresh_names(a)
+      self:refresh({
+        focus = function(it)
+          return it.kind == "section" and it.section and it.section:match("^untracked:")
+        end,
+      })
+    end)
+  end
   self:refresh({
     focus = function(it)
       return it.kind == "section" and it.section and it.section:match("^remote:")
@@ -629,6 +643,10 @@ local function right_of(r)
     return {}
   end
   local out = {}
+  -- The change id it points at (jj), lined up on the right.
+  if r.short and r.short ~= "" and r.kind ~= "tag" then
+    out[#out + 1] = { r.short .. "  ", "RiftHash" }
+  end
   if r.date and r.date ~= "" then
     out[#out + 1] = { r.date .. "  ", "RiftDim" }
   end
@@ -671,7 +689,10 @@ function Branches:row(b, r)
     if r.unfetched then
       -- Nothing here: its lighter name says it isn't fetched.
     elseif a.kind == "jj" then
-      chunks[#chunks + 1] = { r.tracked and "tracked" or "not tracked", "RiftDim" }
+      -- Tracked ones sit under "Tracked on <remote>" already.
+      if not r.tracked then
+        chunks[#chunks + 1] = { "not tracked", "RiftDim" }
+      end
     elseif r.local_name then
       chunks[#chunks + 1] = { "← " .. r.local_name, "RiftDim" }
     end
@@ -685,7 +706,7 @@ function Branches:row(b, r)
   b:add(chunks, { kind = "ref", id = r.kind .. ":" .. r.full, ref = r }, { right = self:fit(chunks, right_of(r)) })
 end
 
-function Branches:section(b, key, title, count, extra)
+function Branches:section(b, key, title, count, extra, hint)
   local open = not self.collapsed[key]
   local chunks = { { " " }, { open and "▾" or "▸", "RiftChevron" }, { " " }, { title, "RiftHelpSection" } }
   if extra then
@@ -693,6 +714,9 @@ function Branches:section(b, key, title, count, extra)
   end
   if count then
     chunks[#chunks + 1] = { " " .. count, "RiftDim" }
+  end
+  if hint then
+    chunks[#chunks + 1] = { "  " .. hint, "RiftDim" }
   end
   b:add(chunks, { kind = "section", section = key, id = "section:" .. key })
   return open
@@ -748,7 +772,7 @@ function Branches:render_list(b)
   if match then
     b:add({ { " " }, { "/", "RiftKey" }, { " " .. self.query, "RiftStrong" }, { "  ⎋ clears", "RiftDim" } })
     if found == 0 then
-      b:add({ { " " }, { d.all and "Nothing matches" or "Nothing you have matches · Show all remote searches every remote branch", "RiftDim" } })
+      b:add({ { " " }, { d.all and "Nothing matches" or a.kind == "jj" and "Nothing you have matches · W lists every bookmark on the remote" or "Nothing you have matches · Show all remote searches every remote branch", "RiftDim" } })
     end
     b:blank()
   end
@@ -762,21 +786,60 @@ function Branches:render_list(b)
       end
     end
   end
-  for _, g in ipairs(groups) do
-    if #g.list > 0 then
-      if any then
-        b:blank()
+  if a.kind == "jj" then
+    -- jj: tracked remote bookmarks always; the untracked ones (names from the remote)
+    -- once W asks for them.
+    for _, g in ipairs(groups) do
+      local tracked, untracked = {}, {}
+      for _, r in ipairs(g.list) do
+        if r.tracked then
+          tracked[#tracked + 1] = r
+        else
+          untracked[#untracked + 1] = r
+        end
       end
-      any = true
-      local key = "remote:" .. g.name
-      if self:section(b, key, "Remote", #g.list, g.name) then
-        self:rows(b, key, g.list)
+      if #tracked > 0 then
+        if any then
+          b:blank()
+        end
+        any = true
+        local key = "remote:" .. g.name
+        if self:section(b, key, "Tracked on " .. g.name, #tracked) then
+          self:rows(b, key, tracked)
+        end
+      end
+      if d.all and #untracked > 0 then
+        if any then
+          b:blank()
+        end
+        any = true
+        local key = "untracked:" .. g.name
+        if self:section(b, key, "Untracked on " .. g.name, #untracked, nil, "f fetches and tracks one") then
+          self:rows(b, key, untracked)
+        end
       end
     end
-  end
-  if not d.all and d.has_remotes then
-    b:blank()
-    b:add({ { "   " }, { "Show all remote", "RiftKey" } }, { kind = "expand", id = "expand" })
+    if not d.all and d.has_remotes then
+      b:blank()
+      b:add({ { "   " }, { "W", "RiftKey" }, { " shows every bookmark on the remote (names only)", "RiftDim" } }, { kind = "expand", id = "expand" })
+    end
+  else
+    for _, g in ipairs(groups) do
+      if #g.list > 0 then
+        if any then
+          b:blank()
+        end
+        any = true
+        local key = "remote:" .. g.name
+        if self:section(b, key, "Remote", #g.list, g.name) then
+          self:rows(b, key, g.list)
+        end
+      end
+    end
+    if not d.all and d.has_remotes then
+      b:blank()
+      b:add({ { "   " }, { "Show all remote", "RiftKey" } }, { kind = "expand", id = "expand" })
+    end
   end
   if #tags > 0 then
     b:blank()
@@ -797,7 +860,7 @@ end
 
 function Branches:winbar_keys()
   if self.adapter.kind == "jj" then
-    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
+    return { { "⏎", "new on it" }, { "f", "fetch it" }, { "W", self.all and "hide untracked" or "all on remote" }, { "P", "push" }, { "F", "fetch" }, { "t", "track" }, { "n", "new" }, { "/", "search" }, { "?", "keys" } }
   end
   return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
 end
@@ -1248,6 +1311,19 @@ function Branches:fetch_one()
   local a = self.adapter
   util.spawn(function()
     if r.kind == "remote" then
+      if a.kind == "jj" and not r.tracked then
+        -- Fetch it and track it: it joins your bookmarks and the tracked section.
+        local res = remote.fetch_branch(a, r.remote, r.branch)
+        if res and res.code ~= 0 then
+          return
+        end
+        local t = a:run({ "bookmark", "track", r.branch .. "@" .. r.remote })
+        if t.code ~= 0 then
+          return fail("fetched " .. r.name .. " but couldn't track it", t)
+        end
+        util.notify(("fetched and tracking %s · it's in your bookmarks now"):format(r.name))
+        return after()
+      end
       return remote.fetch_branch(a, r.remote, r.branch)
     elseif r.kind ~= "local" then
       return util.notify("f fetches a branch: tags come with F")
@@ -1337,12 +1413,12 @@ Branches.actions = {
   track = { "track a remote branch · stop tracking", function(s) s:track() end },
   push = { "push menu: push, force with lease, push as…", function(s) s:push() end },
   fetch = { util.by_kind("fetch and pull menu", "fetch menu"), function(s) remote.fetch_menu(s.adapter) end },
-  fetch_one = { "fetch just this branch (on a local one: its remote branch)", function(s) s:fetch_one() end },
+  fetch_one = { util.by_kind("fetch just this branch (on a local one: its remote branch)", "fetch just this bookmark; an untracked one gets tracked too, so it joins yours"), function(s) s:fetch_one() end },
   diff = { "diff your work against this branch", function(s) s:diff() end },
   pick_from = { "its commits you don't have, to cherry-pick with c", function(s) s:pick_from() end },
   copy = { "copy the name", function(s) s:copy() end },
   undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last jj operation (any, not just rift's)"), function(s) ops.undo(s.adapter) end },
-  widen = { "show all remote branches (names only) · again: just yours", function(s) s:widen() end },
+  widen = { util.by_kind("show all remote branches (names only) · again: just yours", "ask the remote for every bookmark name and list the untracked ones · again: hide them"), function(s) s:widen() end },
   search = { "search branches (all remote ones too once shown)", function(s) s:search() end },
   clear = { "clear the search", function(s) s:clear_search() end },
   toggle = { "fold the section", function(s) s:toggle_section() end },

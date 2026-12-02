@@ -179,7 +179,7 @@ In the branches view (`:RiftBranches` or `3`):
 | `d` | diff your work against it from the merge base | same |
 | `c` | its commits you don't have (`HEAD..branch`) in the graph, where `c` cherry-picks one and `V` `c` several | the same with `::bookmark ~ ::@` |
 | `O` | go to the output pane; `<CR>` there shows a command's full output | same |
-| `W` | show all remote branches, by name only (or `<CR>` on **Show all remote**); again for just yours. Branches the last names refresh (`F` then `n`) saw but you haven't fetched show in a lighter color; `f` fetches one. A fetched remote branch gets `↓` when the refresh saw a commit you don't have | same |
+| `W` | show all remote branches, by name only (or `<CR>` on **Show all remote**); again for just yours. Branches the last names refresh (`F` then `n`) saw but you haven't fetched show in a lighter color; `f` fetches one. A fetched remote branch gets `↓` when the refresh saw a commit you don't have | the list splits remote bookmarks into **Tracked on origin** (always shown) and **Untracked on origin**: `W` asks the remote for every bookmark name (no commits) and lists the untracked ones, lighter until fetched. `f` on one fetches it and tracks it, so it joins your bookmarks and the tracked section. Every row shows the change id it points at |
 | `/` | search the list; once all remote branches show, every one of them; `<Esc>` clears | same |
 | `u` `y` `<Tab>` | undo, copy the name, fold a section | same |
 
