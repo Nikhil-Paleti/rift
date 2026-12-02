@@ -18,9 +18,14 @@ function H.fake_picker(opts, typed)
     opts = opts,
     title = opts.title,
     closed = false,
-    input = { get = function()
-      return typed or ""
-    end },
+    input = {
+      get = function()
+        return typed or ""
+      end,
+      set = function(_, text)
+        typed = text
+      end,
+    },
     close = function(self)
       self.closed = true
     end,

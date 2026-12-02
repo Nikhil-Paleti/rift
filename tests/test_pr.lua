@@ -810,7 +810,11 @@ return {
           vim.wait(50)
           H.settle()
         end
-        press("<C-s>", "  label:bug flaky ")
+        local fp = H.fake_picker(captured, "  label:bug flaky ")
+        captured.actions[captured.win.input.keys["<C-s>"][1]].action(fp)
+        vim.wait(50)
+        H.settle()
+        H.eq("", fp.input:get(), "the search box is emptied so it doesn't filter the results")
         H.contains(calls(d), "q=repo:acme/widget is:pr label:bug flaky sort:updated-desc")
         H.contains(captured.title, "Search: label:bug flaky")
         H.contains(captured.items[1].text, "closed")
