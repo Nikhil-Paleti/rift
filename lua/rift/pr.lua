@@ -221,107 +221,26 @@ local function pr_item(p, show_author)
   return { chunks = chunks, preview_lines = preview, preview_title = "#" .. p.number, number = p.number }
 end
 
---- "Pull requests · acme/mono   [Mine open]  Mine closed  …"
-local function tabs_title(repo, current)
-  local parts = {}
-  for i, view in ipairs(M.views) do
-    parts[#parts + 1] = i == current and ("[" .. view.name .. "]") or view.name
-  end
-  return ("Pull requests · %s   %s"):format(repo.slug, table.concat(parts, "  "))
+--- The PR list as a rift.ghlist source.
+local function source(home, git, repo)
+  return {
+    noun = "PRs",
+    title = "Pull requests",
+    views = M.views,
+    search = function(q)
+      return gh.search(git.root, repo, q)
+    end,
+    item = pr_item,
+    open = function(number)
+      M.open(number, { adapter = home })
+    end,
+  }
 end
 
 --- The PR list, on view `index` (default: your open PRs), or the results of
---- GitHub search `query` across all PRs when it's given. Every list is one
---- GitHub search, so it's as quick in a monorepo as in a small repo. In the
---- snacks picker <Tab> / <S-Tab> switch views and <C-s> searches GitHub for
---- what's typed; vim.ui.select offers the same as rows at the end.
+--- GitHub search `query` across all PRs when it's given (see rift.ghlist).
 function M.pick(home, git, repo, index, query)
-  query = query and vim.trim(query) or nil
-  if query == "" then
-    query = nil
-  end
-  local number = query and query:match("^#?(%d+)$")
-  if number then
-    return M.open(tonumber(number), { adapter = home })
-  end
-  index = query and 0 or index or 1
-  local view = query and { name = "Search", q = query, empty = "No PRs match " .. query } or M.views[index]
-  local list, total = gh.search(git.root, repo, view.q)
-  if not list then
-    return util.warn(total)
-  end
-  local function go(i)
-    util.spawn(function()
-      M.pick(home, git, repo, (i - 1) % #M.views + 1)
-    end)
-  end
-  local function search(text)
-    local function run(q)
-      if q and vim.trim(q) ~= "" then
-        util.spawn(function()
-          M.pick(home, git, repo, nil, q)
-        end)
-      end
-    end
-    if text and vim.trim(text) ~= "" then
-      return run(text)
-    end
-    vim.ui.input({ prompt = "Search PRs on GitHub: ", default = query }, run)
-  end
-  local items = {}
-  for _, p in ipairs(list) do
-    items[#items + 1] = pr_item(p, not view.mine)
-  end
-  local picker = require("rift.picker")
-  local snacks = picker.uses_snacks()
-  if #items == 0 then
-    items[1] = {
-      chunks = { { "  " .. view.empty, "RiftDim" }, { snacks and "  · Tab for the other views" or "", "RiftKey" } },
-      preview_lines = { "# " .. view.name, "", view.empty .. "." },
-      empty = true,
-    }
-  elseif total > #list then
-    items[#items + 1] = {
-      chunks = { { ("  ⋯ %d more · newest %d shown"):format(total - #list, #list), "RiftDim" } },
-      preview_lines = { "# " .. view.name, "", ("GitHub has %d; rift shows the %d updated most recently (`pr.limit`)."):format(total, #list) },
-      more = true,
-    }
-  end
-  local hint = "Tab next view · S-Tab previous · type to filter · C-s search GitHub for what you typed"
-  for _, it in ipairs(items) do
-    vim.list_extend(it.preview_lines, { "", "---", hint })
-  end
-  local others = { { chunks = { { "⌕ ", "RiftKey" }, { "Search all PRs…", "RiftFile" } }, search = true } }
-  for i, v in ipairs(M.views) do
-    if i ~= index then
-      others[#others + 1] = { chunks = { { "→ ", "RiftKey" }, { v.name, "RiftFile" } }, view = i }
-    end
-  end
-  local title = query and ("Pull requests · %s   Search: %s   · Tab for your views"):format(repo.slug, query)
-    or tabs_title(repo, index)
-  picker.select(items, {
-    title = title,
-    keys = {
-      { lhs = "<Tab>", desc = "next view", run = function()
-        go(index + 1)
-      end },
-      { lhs = "<S-Tab>", desc = "previous view", run = function()
-        go(query and 0 or index - 1)
-      end },
-      { lhs = "<C-s>", desc = "search GitHub for what's typed", run = search },
-    },
-    fallback_items = others,
-  }, function(item)
-    if item.search then
-      return search()
-    elseif item.view then
-      return go(item.view)
-    elseif item.empty then
-      return snacks and go(index + 1) or nil
-    elseif item.number then
-      M.open(item.number, { adapter = home })
-    end
-  end)
+  require("rift.ghlist").pick(source(home, git, repo), repo.slug, index, query)
 end
 
 -- Threads on the diff -----------------------------------------------------------------
