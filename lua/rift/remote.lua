@@ -9,8 +9,9 @@
 --
 -- F fetches trunk and the branches you track, not the whole remote: a
 -- monorepo's remote can have tens of thousands of branches, and fetching all
--- of them takes minutes. "Fetch everything" is a row under it, and f in the
--- branches view fetches any other single branch.
+-- of them takes minutes. "Fetch everything" is a row under it, f in the
+-- branches view fetches any other single branch, and "refresh names" lists
+-- the remote's branches without their commits (rift.names).
 local util = require("rift.util")
 local output = require("rift.output")
 local ops = require("rift.ops")
@@ -138,6 +139,7 @@ local function git_menu(a, name, with_push)
     local rows = {
       { "F", "fetch trunk and the branches you track", function() util.spawn(M.fetch, a) end },
       { "a", "fetch everything from every remote", function() util.spawn(M.fetch_all, a) end, "· slow on a big remote" },
+      { "n", "refresh remote branch names", function() util.spawn(M.refresh_names, a) end, "· no commits; drops deleted ones" },
     }
     if current then
       local note = not current.upstream and "· " .. current.name .. " has no upstream" or nil
@@ -263,6 +265,7 @@ local function jj_menu(a, name, with_push)
       rows = {
         { "F", "fetch trunk and the bookmarks you track", function() util.spawn(M.fetch, a) end, "· then rebase in the log (r)" },
         { "a", "fetch everything from every remote", function() util.spawn(M.fetch_all, a) end, "· slow on a big remote" },
+        { "n", "refresh remote bookmark names", function() util.spawn(M.refresh_names, a) end, "· no commits; drops deleted ones" },
       },
     }
     vim.schedule(function()
@@ -471,10 +474,21 @@ end
 
 --- Fetch every branch and tag from every remote: slow on a big remote.
 function M.fetch_all(a)
+  local res
   if a.kind == "jj" then
-    return run(a, "fetch --all-remotes", { "git", "fetch", "--all-remotes" }, "fetch")
+    res = run(a, "fetch --all-remotes", { "git", "fetch", "--all-remotes" }, "fetch")
+  else
+    res = run(a, "fetch --all", { "fetch", "--all", "--prune" }, "fetch")
   end
-  return run(a, "fetch --all", { "fetch", "--all", "--prune" }, "fetch")
+  if res.code == 0 then
+    require("rift.names").clear(a) -- every name is fetched now
+  end
+  return res
+end
+
+--- List every remote's branch names (no commits) and drop the deleted ones.
+function M.refresh_names(a)
+  return require("rift.names").refresh(a, M.remotes(a))
 end
 
 M._git_push = git_push

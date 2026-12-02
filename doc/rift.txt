@@ -169,8 +169,9 @@ output log.
   f     fetch just this branch, nothing else; on a local branch, the remote
         branch it tracks
   F     fetch menu: F fetches trunk and the branches you track (a few
-        refs, however big the remote), a fetches everything; git also
-        pulls (rebase or fast-forward only)
+        refs, however big the remote), a fetches everything, n lists
+        the remote's branch names with no commits and drops deleted ones;
+        git also pulls (rebase or fast-forward only)
   d     diff your work against it
   O     the output pane; <CR> there shows a command's full output
   W     show all remote branches, by name only; again for just yours

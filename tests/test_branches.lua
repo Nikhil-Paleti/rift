@@ -277,6 +277,37 @@ local cases = {
     end,
   },
   {
+    "git: F then n lists remote branch names without fetching commits and drops deleted ones",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main feature main:refs/heads/a main:refs/heads/b && git fetch -q origin")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b c && git commit -q --allow-empty -m on-c && git push -q origin c && git push -q origin --delete b")
+      local c = H.sh(bare, "git rev-parse c")
+      H.screen(dir)
+      local lines = menu("F")
+      H.contains(lines, "n    refresh remote branch names  · no commits; drops deleted ones")
+      H.keys("n")
+      H.settle()
+      local e = entries(dir)[#entries(dir)]
+      H.ok(e.ok, "ls-remote ran: " .. tostring(e.note))
+      H.eq("list branch names on origin", e.label)
+      H.eq("4 branches · 1 not fetched · 1 gone", e.note)
+      H.eq("", git(dir, "for-each-ref refs/remotes/origin/b refs/remotes/origin/c"))
+      H.ok(vim.system({ "git", "-C", dir, "cat-file", "-e", c }):wait().code ~= 0, "c's commit was downloaded")
+      local saved = require("rift.names").read(require("rift.vcs").detect(dir), { "origin" }).origin
+      H.ok(saved, "the names were saved")
+      H.eq(4, #saved.names)
+      H.contains(vim.tbl_map(function(x)
+        return x[1] .. " " .. x[2]
+      end, saved.names), "c " .. c)
+      -- Fetching everything makes the list stale, so it goes.
+      menu("F", "a")
+      H.eq(nil, require("rift.names").read(require("rift.vcs").detect(dir), { "origin" }).origin)
+    end,
+  },
+  {
     "git: F with nothing tracked and no remote trunk yet says so, or drops the trunk that's missing",
     function()
       local dir = H.git_repo()
@@ -538,6 +569,37 @@ local cases = {
       menu("F", "a")
       H.eq(H.sh(bare, "git rev-parse other"), at("other"))
       H.eq("fetch --all-remotes", entries(dir)[#entries(dir)].label)
+    end,
+  },
+  {
+    "jj: F then n lists remote bookmark names without fetching and drops deleted ones",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature main:refs/heads/a main:refs/heads/b")
+      jj(dir, "git fetch")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b c && git commit -q --allow-empty -m on-c && git push -q origin c && git push -q origin --delete b")
+      H.screen(dir)
+      local lines = menu("F")
+      H.contains(lines, "n    refresh remote bookmark names  · no commits; drops deleted ones")
+      H.keys("n")
+      H.settle()
+      local list = entries(dir)
+      local ls
+      for _, e in ipairs(list) do
+        if e.label == "list branch names on origin" then
+          ls = e
+        end
+      end
+      H.ok(ls and ls.ok, "ls-remote ran")
+      H.eq("4 branches · 1 not fetched · 1 gone", ls.note)
+      H.eq("drop 1 bookmark gone from origin", list[#list].label)
+      H.ok(list[#list].ok, "the drop ran: " .. tostring(list[#list].note))
+      local names = jj(dir, "bookmark list --all-remotes -T 'if(remote, name ++ \"@\" ++ remote ++ \"\\n\", \"\")'")
+      H.not_contains(vim.split(names, "\n"), "b@origin")
+      H.not_contains(vim.split(names, "\n"), "c@origin")
+      H.contains(vim.split(names, "\n"), "a@origin")
     end,
   },
   {
