@@ -706,7 +706,7 @@ local cases = {
     end,
   },
   {
-    "jj: W lists every bookmark on the remote, untracked ones lighter until fetched; f fetches and tracks one",
+    "jj: On origin lists bookmarks you don't have; W refreshes the names, f fetches one, t makes it yours",
     function()
       local dir = H.jj_repo()
       local bare = H.bare_remote(dir, true)
@@ -715,23 +715,29 @@ local cases = {
       local other = H.tmpdir("other")
       H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b newone && git commit -q --allow-empty -m on-newone && git push -q origin newone")
       local s = H.screen(dir)
-      H.not_contains(H.screen_lines(s), "newone")
-      H.contains(H.screen_lines(s), "W shows every bookmark on the remote")
-      H.keys("W") -- asks the remote for its names, then lists the untracked ones
+      H.not_contains(H.screen_lines(s), "newone") -- nobody has asked the remote yet
+      H.contains(H.screen_lines(s), "W lists the bookmarks on the remote")
+      H.keys("W") -- asks the remote for its names
       H.settle()
-      H.contains(H.screen_lines(s), "Untracked on origin")
+      H.contains(H.screen_lines(s), "On origin 1")
       H.screen_goto(s, "⇡ newone@origin")
       H.ok(s:item_at().ref.unfetched, "newone is listed as not fetched")
       H.contains(cursor_hls(s), "RiftUnfetched")
       H.keys("<CR>")
       H.contains(H.notes, "newone@origin isn't fetched yet: f fetches it")
+      -- f fetches it, and it stays on origin's side.
       H.keys("f")
       H.settle()
-      -- Fetched and tracked: one of your bookmarks now, in sync with origin.
+      H.screen_goto(s, "⇡ newone@origin")
+      H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
+      H.contains(cursor_hls(s), "RiftRev")
+      H.not_contains(H.screen_lines(s), "⎇ newone")
+      -- t makes it yours: a bookmark of yours, in sync with origin.
+      H.keys("t")
+      H.settle()
       H.not_contains(H.screen_lines(s), "⇡ newone@origin")
       H.screen_goto(s, "⎇ newone")
       H.eq("newone@origin", s:item_at().ref.upstream)
-      H.contains(H.screen_lines(s), "origin ✓")
     end,
   },
   {
@@ -739,21 +745,19 @@ local cases = {
     function()
       local dir = H.jj_repo()
       local bare = H.bare_remote(dir, true)
-      H.sh(dir, "git push -q origin main feature")
+      H.sh(dir, "git push -q origin main feature main:refs/heads/theirs")
       jj(dir, "git fetch")
       local other = H.tmpdir("other")
-      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m theirs && git push -q origin feature")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q theirs && git commit -q --allow-empty -m more && git push -q origin theirs")
       local s = H.screen(dir)
       H.keys("W")
       H.settle()
-      H.contains(H.screen_lines(s), "⇡ feature@origin  not tracked ↓")
-      H.not_contains(H.screen_lines(s), "trunk ↓")
-      H.screen_goto(s, "⇡ feature@origin")
+      H.contains(H.screen_lines(s), "⇡ theirs@origin  ↓")
+      H.screen_goto(s, "⇡ theirs@origin")
       H.keys("f")
       H.settle()
-      H.not_contains(H.screen_lines(s), "not tracked ↓")
-      H.screen_goto(s, "⎇ feature")
-      H.eq("feature@origin", s:item_at().ref.upstream, "tracked now")
+      H.not_contains(H.screen_lines(s), "⇡ theirs@origin  ↓")
+      H.contains(H.screen_lines(s), "⇡ theirs@origin")
     end,
   },
   {
@@ -783,15 +787,14 @@ local cases = {
       H.ok(e and e.ok, "the fetch ran")
       H.eq("fetch feature@origin", e.label)
       H.contains(H.side_lines(s), "✓ fetch feature@origin")
-      -- A remote row fetches itself (main isn't tracked here, so W lists it first).
-      H.keys("W")
-      H.settle()
-      H.screen_goto(s, "⇡ main@origin")
+      -- A row on origin's side fetches itself, and only itself.
+      local before_main = at("main")
+      H.screen_goto(s, "⇡ other@origin")
       H.keys("f")
       H.settle()
-      H.eq(H.sh(bare, "git rev-parse main"), at("main"))
-      H.eq(before_other, at("other"))
-      H.eq("fetch main@origin", entries(dir)[#entries(dir)].label)
+      H.eq(H.sh(bare, "git rev-parse other"), at("other"))
+      H.eq(before_main, at("main"))
+      H.eq("fetch other@origin", entries(dir)[#entries(dir)].label)
       -- A bookmark that's on no remote says so.
       jj(dir, "bookmark create spike -r @-")
       require("rift.ops").refresh_all()
@@ -827,7 +830,7 @@ local cases = {
     end,
   },
   {
-    "jj: only your bookmarks load; W and / reach every remote bookmark",
+    "jj: origin's bookmarks load by name only, a page at a time; / searches them all",
     function()
       local dir = H.jj_repo()
       H.bare_remote(dir, true)
@@ -836,21 +839,16 @@ local cases = {
       local s = H.screen(dir)
       local lines = H.screen_lines(s)
       H.contains(lines, "Bookmarks 2")
-      H.contains(lines, "W shows every bookmark on the remote")
-      H.not_contains(lines, "topic-")
+      H.contains(lines, "On origin 501")
+      H.contains(lines, "Show more") -- a page at a time
       lines = search(s, "zeta")
-      H.contains(lines, "Nothing you have matches · W lists every bookmark on the remote")
-      H.screen_goto(s, "W shows every bookmark")
-      H.keys("<CR>")
-      H.settle()
-      lines = H.screen_lines(s)
-      H.contains(lines, "⇡ zeta-special@origin  not tracked")
+      H.contains(lines, "⇡ zeta-special@origin")
       H.screen_goto(s, "⇡ zeta-special@origin")
       H.eq("main-2", s:item_at().ref.subject)
       H.ok(s:item_at().ref.date and s:item_at().ref.id, "a drawn row has its date and commit")
       H.not_contains(lines, "topic-")
       H.keys("<Esc>")
-      H.contains(H.screen_lines(s), "Untracked on origin 501")
+      H.contains(H.screen_lines(s), "On origin 501")
       search(s, "topic-77")
       H.screen_goto(s, "⇡ user/topic-77@origin")
       -- Names only: the commit is looked up when it's needed.
