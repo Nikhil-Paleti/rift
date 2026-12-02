@@ -6,13 +6,47 @@
 -- A source says what's listed:
 --   noun     "PRs"                          used in the rows and prompts
 --   title    "Pull requests"                the picker's title
---   views    { { name, q, empty, mine? } }  the searches; `mine` leaves authors out
+--   views    { { name, arg, q, empty, mine? } }  the searches; `arg` names one for
+--                                          :RiftPR / :RiftIssues; `mine` leaves authors out
 --   search   fun(q): items?, total|err      one GitHub search (runs in a coroutine)
 --   item     fun(x, show_author): item      a row for the picker
 --   open     fun(number)                    what picking an item (or typing #n) does
 local util = require("rift.util")
 
 local M = {}
+
+--- What an argument to :RiftPR / :RiftIssues asks for: a number ("12" or "#12"), or the
+--- index of the view named `arg`. Nothing for nothing; an error for anything else.
+---@return integer? number, integer? index, string? err
+function M.parse(views, arg)
+  arg = arg and vim.trim(tostring(arg)) or ""
+  if arg == "" then
+    return nil, nil
+  end
+  local number = arg:match("^#?(%d+)$")
+  if number then
+    return tonumber(number), nil
+  end
+  local names = {}
+  for i, view in ipairs(views) do
+    if view.arg == arg then
+      return nil, i
+    end
+    names[#names + 1] = view.arg
+  end
+  return nil, nil, ("%s is not a number or a list (%s)"):format(arg, table.concat(names, ", "))
+end
+
+--- Completion for :RiftPR / :RiftIssues: the view names.
+function M.complete(views, lead)
+  local ret = {}
+  for _, view in ipairs(views) do
+    if view.arg:find(lead, 1, true) == 1 then
+      ret[#ret + 1] = view.arg
+    end
+  end
+  return ret
+end
 
 --- "Pull requests · acme/mono   [Mine open]  Mine closed  …"
 local function tabs_title(src, slug, current)

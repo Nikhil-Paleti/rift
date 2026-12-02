@@ -24,10 +24,10 @@ COMMANDS                                                    *rift-commands*
 :RiftBranches        Branches (jj: bookmarks) and remotes. See |rift-branches|.
 :RiftStash           Stashes (git) or the operation log (jj). See
                      |rift-stash|.
-:RiftPR [n]          Review GitHub pull request {n}, or pick one from
-                     your PRs, review requests or all open. See |rift-pr|.
-:RiftIssues [n]      Read GitHub issue {n}, or pick one from your
-                     issues, assigned, open or closed. See |rift-issues|.
+:RiftPR [n|list]     Review GitHub pull request {n}, or pick one from a
+                     list: mine, closed, review or all. See |rift-pr|.
+:RiftIssues [n|list] Read GitHub issue {n}, or pick one from a list: mine,
+                     closed, assigned, all or all-closed. See |rift-issues|.
 :RiftClose           Close the rift tab.
 
 LUA                                                              *rift-lua*
@@ -40,8 +40,8 @@ require("rift").pick()              Same as :RiftPick
 require("rift").branches()          Same as :RiftBranches
 require("rift").stash()             Same as :RiftStash
 require("rift").history(path)       Same as :RiftHistory
-require("rift").pr(number)          Same as :RiftPR
-require("rift").issues(number)      Same as :RiftIssues
+require("rift").pr(number|list)     Same as :RiftPR
+require("rift").issues(number|list) Same as :RiftIssues
 require("rift").close()
 require("rift").toggle()
 require("rift").action(name)        Run a named action in the current view.
@@ -211,12 +211,14 @@ comes from the repo's remote, so GitHub Enterprise works once you run
 `gh auth login --hostname <host>`. PR commits are fetched into
 refs/rift/pr/ when they're missing. jj repos need to be colocated.
 
-With no number, :RiftPR lists PRs, opening on your open ones. Each view is
-one GitHub search, newest activity first, at most `pr.limit` (50) rows:
-  Mine open        your open PRs
-  Mine closed      your merged and closed PRs
-  Review requests  open PRs asking you (by name, not your teams) to review
-  All open         everyone's open PRs
+With no number, :RiftPR lists PRs, opening on your open ones, or on the
+view you name (`:RiftPR review`). Each view is one GitHub search, newest
+activity first, at most `pr.limit` (50) rows:
+  mine     Mine open        your open PRs
+  closed   Mine closed      your merged and closed PRs
+  review   Review requests  open PRs asking you (by name, not your teams)
+                            to review
+  all      All open         everyone's open PRs
 In the snacks picker <Tab> / <S-Tab> switch views (they replace snacks'
 multi-select there). Typing filters the rows shown; <C-s> searches every PR
 on GitHub for what you typed (GitHub filters like `author:alice`,
@@ -245,13 +247,14 @@ Keys live in `keymaps.pr`, `keymaps.pr_diff` and `keymaps.pr_conversation`.
 ISSUES                                                       *rift-issues*
 
 :RiftIssues lists GitHub issues like :RiftPR lists PRs, through `gh` on the
-repo's own host. Each view is one GitHub search, newest activity first, at
-most `pr.limit` (50) rows:
-  Mine open        your open issues
-  Mine closed      your closed issues
-  Assigned to me   open issues assigned to you
-  All open         everyone's open issues
-  All closed       everyone's closed issues
+repo's own host, opening on your open ones or on the view you name
+(`:RiftIssues assigned`). Each view is one GitHub search, newest activity
+first, at most `pr.limit` (50) rows:
+  mine         Mine open        your open issues
+  closed       Mine closed      your closed issues
+  assigned     Assigned to me   open issues assigned to you
+  all          All open         everyone's open issues
+  all-closed   All closed       everyone's closed issues
 <Tab> / <S-Tab> switch views, <C-s> searches every issue on GitHub for what
 you typed, and `#123` opens that issue.
 

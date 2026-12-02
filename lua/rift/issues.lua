@@ -14,11 +14,11 @@ M.ns = ns
 
 --- The issue list's views, one GitHub search each. :RiftIssues opens on the first.
 M.views = {
-  { name = "Mine open", q = "is:open author:@me", empty = "You have no open issues here", mine = true },
-  { name = "Mine closed", q = "is:closed author:@me", empty = "You have no closed issues here", mine = true },
-  { name = "Assigned to me", q = "is:open assignee:@me", empty = "No open issues are assigned to you" },
-  { name = "All open", q = "is:open", empty = "No open issues" },
-  { name = "All closed", q = "is:closed", empty = "No closed issues" },
+  { name = "Mine open", arg = "mine", q = "is:open author:@me", empty = "You have no open issues here", mine = true },
+  { name = "Mine closed", arg = "closed", q = "is:closed author:@me", empty = "You have no closed issues here", mine = true },
+  { name = "Assigned to me", arg = "assigned", q = "is:open assignee:@me", empty = "No open issues are assigned to you" },
+  { name = "All open", arg = "all", q = "is:open", empty = "No open issues" },
+  { name = "All closed", arg = "all-closed", q = "is:closed", empty = "No closed issues" },
 }
 
 --- The repo this buffer (or the working directory) is in, as git sees it:
@@ -84,22 +84,27 @@ local function source(home, git, repo)
   }
 end
 
---- Open issue `number` (a number or "#12"), or pick one from your open issues.
+--- Open issue `number` (a number or "#12"), or list issues on the view named by `number`
+--- (see M.views: mine, closed, assigned, all, all-closed), or on your open ones when it's nil.
 ---@param number? integer|string
 ---@param opts? { adapter?: table }
 function M.open(number, opts)
+  local index, perr
+  number, index, perr = require("rift.ghlist").parse(M.views, number)
+  if perr then
+    return util.warn(perr)
+  end
   local home, git = context(opts)
   if not home then
     return
   end
-  number = number and tonumber((tostring(number):gsub("^#", "")))
   util.spawn(function()
     local repo, err = gh.repo(git)
     if not repo then
       return util.warn(err)
     end
     if not number then
-      return require("rift.ghlist").pick(source(home, git, repo), repo.slug)
+      return require("rift.ghlist").pick(source(home, git, repo), repo.slug, index)
     end
     local x, ierr = gh.issue(git.root, repo, number)
     if not x then

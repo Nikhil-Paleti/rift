@@ -151,22 +151,27 @@ local function context(opts)
   return home, git
 end
 
---- Open PR `number` (a number or "#12"), or pick one from the open PRs.
+--- Open PR `number` (a number or "#12"), or list PRs on the view named by `number`
+--- (see M.views: mine, closed, review, all), or on your open ones when it's nil.
 ---@param number? integer|string
 ---@param opts? { adapter?: table }
 function M.open(number, opts)
+  local index, perr
+  number, index, perr = require("rift.ghlist").parse(M.views, number)
+  if perr then
+    return util.warn(perr)
+  end
   local home, git = context(opts)
   if not home then
     return
   end
-  number = number and tonumber((tostring(number):gsub("^#", "")))
   util.spawn(function()
     local repo, err = gh.repo(git)
     if not repo then
       return util.warn(err)
     end
     if not number then
-      return M.pick(home, git, repo)
+      return M.pick(home, git, repo, index)
     end
     local p, perr = gh.pr(git.root, repo, number)
     if not p then
@@ -183,13 +188,14 @@ function M.open(number, opts)
   end)
 end
 
---- The PR list's views, one GitHub search each. Space g p opens on the first.
+--- The PR list's views, one GitHub search each. :RiftPR opens on the first; :RiftPR <arg>
+--- on the one with that arg.
 M.views = {
-  { name = "Mine open", q = "is:open author:@me", empty = "You have no open PRs here", mine = true },
-  { name = "Mine closed", q = "is:closed author:@me", empty = "You have no closed PRs here", mine = true },
+  { name = "Mine open", arg = "mine", q = "is:open author:@me", empty = "You have no open PRs here", mine = true },
+  { name = "Mine closed", arg = "closed", q = "is:closed author:@me", empty = "You have no closed PRs here", mine = true },
   -- Asked of you by name: team requests (code owners) would bury these.
-  { name = "Review requests", q = "is:open user-review-requested:@me", empty = "Nobody is waiting on your review" },
-  { name = "All open", q = "is:open", empty = "No open PRs" },
+  { name = "Review requests", arg = "review", q = "is:open user-review-requested:@me", empty = "Nobody is waiting on your review" },
+  { name = "All open", arg = "all", q = "is:open", empty = "No open PRs" },
 }
 
 local REVIEW_MARK = {

@@ -76,8 +76,8 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:RiftLog [revs]` | the commit graph of this branch, or of a revset / range |
 | `:RiftBranches` | branches (jj: bookmarks) and remotes: push, fetch, pull |
 | `:RiftStash` | stashes (git) or the operation log (jj) |
-| `:RiftPR [n]` | review a GitHub pull request (no number: pick from your PRs, review requests or all open) |
-| `:RiftIssues [n]` | read a GitHub issue (no number: pick from your issues, assigned, open or closed) |
+| `:RiftPR [n\|list]` | review a GitHub pull request, or pick one from a list: `mine` (the default), `closed`, `review` or `all` |
+| `:RiftIssues [n\|list]` | read a GitHub issue, or pick one from a list: `mine` (the default), `closed`, `assigned`, `all` or `all-closed` |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -258,7 +258,8 @@ buffer-local mappings on those keys come back when rift closes.
 
 `:RiftPR` lists pull requests, opening on your own open ones. `<Tab>` /
 `<S-Tab>` switch between **Mine open**, **Mine closed** (merged and closed),
-**Review requests** (asked of you by name) and **All open**. Each view is one
+**Review requests** (asked of you by name) and **All open**; `:RiftPR mine`,
+`closed`, `review` or `all` opens straight on one. Each view is one
 GitHub search, most recently updated first and capped at `pr.limit` (50), so
 it stays quick in a monorepo with thousands of PRs. Typing filters the rows
 shown; `<C-s>` sends what you typed to GitHub as a search across every PR
@@ -310,7 +311,8 @@ Threads use `]t` because `]c` stays Vim's next hunk.
 
 `:RiftIssues` lists GitHub issues the same way `:RiftPR` lists PRs, opening on
 your own open ones. `<Tab>` / `<S-Tab>` switch between **Mine open**, **Mine
-closed**, **Assigned to me**, **All open** and **All closed**; each is one
+closed**, **Assigned to me**, **All open** and **All closed** (`:RiftIssues
+mine`, `closed`, `assigned`, `all` or `all-closed` opens straight on one); each is one
 GitHub search capped at `pr.limit`. `<C-s>` searches every issue on GitHub for
 what you typed, and `#123` opens that issue. It uses `gh` on the repo's own
 host, like PR review.

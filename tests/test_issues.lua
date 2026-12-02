@@ -240,6 +240,28 @@ return {
     end,
   },
   {
+    ":RiftIssues assigned opens the list on issues assigned to you",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_list(d, {}, 0)
+      local captured
+      _G.Snacks = { picker = { pick = function(opts)
+        captured = opts
+      end } }
+      local ok, err = pcall(function()
+        vim.cmd("cd " .. vim.fn.fnameescape(dir))
+        vim.cmd("RiftIssues assigned")
+        H.settle()
+        H.contains(captured.title, "[Assigned to me]")
+        H.contains(calls(d), "is:open assignee:@me sort:updated-desc")
+        H.eq({ "assigned", "all", "all-closed" }, vim.fn.getcompletion("RiftIssues a", "cmdline"))
+      end)
+      _G.Snacks = nil
+      reset_gh()
+      assert(ok, err)
+    end,
+  },
+  {
     "in snacks, Tab switches the issue views and C-s searches GitHub",
     function()
       local dir, d = H.git_repo(), gh_dir()

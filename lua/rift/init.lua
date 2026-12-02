@@ -145,8 +145,9 @@ function M.history(path, opts)
   return view
 end
 
---- Review a GitHub PR: number (or "#12") opens it, nothing lists the open
---- PRs to pick from. Talks to GitHub through `gh`, on the repo's own host.
+--- Review a GitHub PR: number (or "#12") opens it, a list name (mine, closed,
+--- review, all) lists those PRs to pick from, nothing lists your open ones.
+--- Talks to GitHub through `gh`, on the repo's own host.
 ---@param number? integer|string
 ---@param opts? { adapter?: table }
 function M.pr(number, opts)
@@ -154,8 +155,9 @@ function M.pr(number, opts)
   return require("rift.pr").open(number, opts)
 end
 
---- GitHub issues: number (or "#12") opens it, nothing lists your open issues
---- to pick from (Tab for the other lists, C-s to search GitHub).
+--- GitHub issues: number (or "#12") opens it, a list name (mine, closed,
+--- assigned, all, all-closed) lists those, nothing lists your open issues
+--- (Tab for the other lists, C-s to search GitHub).
 ---@param number? integer|string
 ---@param opts? { adapter?: table }
 function M.issues(number, opts)

@@ -45,11 +45,23 @@ end, { desc = "rift: stashes (git) or the operation log (jj)" })
 
 vim.api.nvim_create_user_command("RiftPR", function(o)
   rift().pr(o.args ~= "" and o.args or nil)
-end, { nargs = "?", desc = "rift: review a GitHub PR (number), or pick from your PRs, review requests or all open" })
+end, {
+  nargs = "?",
+  complete = function(lead)
+    return require("rift.ghlist").complete(require("rift.pr").views, lead)
+  end,
+  desc = "rift: review a GitHub PR (number), or list PRs: mine, closed, review (requests) or all",
+})
 
 vim.api.nvim_create_user_command("RiftIssues", function(o)
   rift().issues(o.args ~= "" and o.args or nil)
-end, { nargs = "?", desc = "rift: read a GitHub issue (number), or pick from your issues, assigned, open or closed" })
+end, {
+  nargs = "?",
+  complete = function(lead)
+    return require("rift.ghlist").complete(require("rift.issues").views, lead)
+  end,
+  desc = "rift: read a GitHub issue (number), or list issues: mine, closed, assigned, all or all-closed",
+})
 
 vim.api.nvim_create_user_command("RiftClose", function()
   rift().close()

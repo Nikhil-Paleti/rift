@@ -655,6 +655,35 @@ return {
     end,
   },
   {
+    ":RiftPR review opens the list on review requests; an unknown list warns",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_list(d, {}, 0)
+      local captured
+      _G.Snacks = { picker = { pick = function(opts)
+        captured = opts
+      end } }
+      local ok, err = pcall(function()
+        vim.cmd("cd " .. vim.fn.fnameescape(dir))
+        vim.cmd("RiftPR review")
+        H.settle()
+        H.contains(captured.title, "[Review requests]")
+        H.contains(calls(d), "is:open user-review-requested:@me sort:updated-desc")
+        H.not_contains(calls(d), "author:@me")
+        H.contains(captured.items[1].text, "Nobody is waiting on your review")
+        captured = nil
+        vim.cmd("RiftPR nope")
+        H.settle()
+        H.eq(nil, captured)
+        H.contains(table.concat(H.notes, " | "), "nope is not a number or a list (mine, closed, review, all)")
+        H.eq({ "review" }, vim.fn.getcompletion("RiftPR re", "cmdline"))
+      end)
+      _G.Snacks = nil
+      reset_gh()
+      assert(ok, err)
+    end,
+  },
+  {
     "in snacks, Tab and S-Tab switch the PR list's views",
     function()
       local dir, d = H.git_repo(), gh_dir()
