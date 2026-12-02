@@ -410,6 +410,9 @@ return {
       H.settle()
       H.contains(H.hints(v), "v s stage lines")
       H.not_contains(H.hints(v), "t mark")
+      -- Help is ? in the diff too; g? is Vim's rot13 there.
+      H.contains(H.hints(v), "? keys")
+      H.not_contains(H.hints(v), "g?")
       vim.api.nvim_set_current_win(bar)
       H.settle()
       H.ok(vim.api.nvim_get_current_win() ~= bar, "focus leaves the bar")

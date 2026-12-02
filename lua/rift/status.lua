@@ -482,12 +482,12 @@ function M.hints(view, win)
   if in_diff then
     local f = view.files[view.current or 0]
     if f and f.section == "conflicts" then
-      return bar({ k("g?", "keys"), k("co", "ours"), k("ct", "theirs"), k("cb", "both"), k("c0", "neither"), k("]x", "next conflict"), k("gr", "mark resolved") })
+      return bar({ k("?", "keys"), k("co", "ours"), k("ct", "theirs"), k("cb", "both"), k("c0", "neither"), k("]x", "next conflict"), k("gr", "mark resolved") })
     end
     if jj then
-      return bar({ k("g?", "keys"), k("v s", "squash lines"), k("v S", "split lines"), k("v m", "move lines"), k("v x", "discard lines"), k("<leader>s", "squash hunk"), k("]c [c", "hunks"), k("<leader>e", "panel") })
+      return bar({ k("?", "keys"), k("v s", "squash lines"), k("v S", "split lines"), k("v m", "move lines"), k("v x", "discard lines"), k("<leader>s", "squash hunk"), k("]c [c", "hunks"), k("<leader>e", "panel") })
     end
-    return bar({ k("g?", "keys"), k("v s", "stage lines"), k("v u", "unstage lines"), k("v x", "discard lines"), k("<leader>s", "stage hunk"), k("]c [c", "hunks"), k("<leader>e", "panel") })
+    return bar({ k("?", "keys"), k("v s", "stage lines"), k("v u", "unstage lines"), k("v x", "discard lines"), k("<leader>s", "stage hunk"), k("]c [c", "hunks"), k("<leader>e", "panel") })
   end
   local n = #M.marked(view)
   if n > 0 then
