@@ -321,6 +321,37 @@ return {
     end,
   },
   {
+    "jj: <leader>s on a hunk snapshots twice: the squash, then the status reload",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "jj commit -m list 2>/dev/null")
+      H.write(dir, "list.txt", long({ [3] = "three", [25] = "twenty-five" }))
+      local v = H.status(dir)
+      open_right(v, "list.txt", 25)
+      local snaps, real = {}, vim.system
+      vim.system = function(cmd, ...)
+        if cmd[1] == "jj" and not vim.tbl_contains(cmd, "--ignore-working-copy") then
+          snaps[#snaps + 1] = table.concat(cmd, " ")
+        end
+        return real(cmd, ...)
+      end
+      local ok, err = pcall(function()
+        H.keys("<leader>s")
+        H.settle()
+      end)
+      vim.system = real
+      assert(ok, err)
+      H.eq(2, #snaps, table.concat(snaps, "\n"))
+      H.ok(snaps[1]:find("squash", 1, true), snaps[1])
+      H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.sh(dir, "jj file show -r @ list.txt 2>/dev/null") .. "\n")
+      H.eq(long({ [25] = "twenty-five" }), H.sh(dir, "jj file show -r @- list.txt 2>/dev/null") .. "\n")
+    end,
+  },
+  {
     "jj: S splits the selection into a new change before @",
     function()
       if vim.fn.executable("jj") == 0 then
