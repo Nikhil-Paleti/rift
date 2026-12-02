@@ -150,7 +150,7 @@ end
 ---@param a table adapter
 ---@param label string what the log line says, e.g. "push origin feature"
 ---@param args string[] arguments to git / jj
----@param opts? { kind?: string, snapshot?: boolean, quiet?: boolean, retry?: fun(res: table, notes: string[]): string[]|false|nil, finish?: fun(res: table): string|nil }
+---@param opts? { kind?: string, snapshot?: boolean, quiet?: boolean, env?: table<string, string>, retry?: fun(res: table, notes: string[]): string[]|false|nil, finish?: fun(res: table): string|nil }
 ---@return table res { code, stdout, stderr }, table entry
 ---
 --- opts.retry is asked after a failed run: new args run again (still one log
@@ -172,7 +172,11 @@ function M.run(a, label, args, opts)
   local function exec(argv)
     entry.cmd = a.kind .. " " .. table.concat(argv, " ")
     local cmd = a.kind == "jj" and a:cmd(argv, opts.snapshot ~= false) or a:cmd(argv)
-    return util.system(cmd, { cwd = root, env = { GIT_TERMINAL_PROMPT = "0", GIT_EDITOR = "true" } })
+    local env = { GIT_TERMINAL_PROMPT = "0", GIT_EDITOR = "true" }
+    for k, v in pairs(opts.env or {}) do
+      env[k] = v
+    end
+    return util.system(cmd, { cwd = root, env = env })
   end
   local res = exec(args)
   local notes = {}
