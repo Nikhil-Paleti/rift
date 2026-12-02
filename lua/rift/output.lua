@@ -115,6 +115,9 @@ function M.summarize(kind, res)
     end
   end
   local text = table.concat(lines, "\n")
+  if kind == "fetch" and text:find("No matching branches found") then
+    return "not on the remote"
+  end
   if text:find("Everything up%-to%-date") or text:find("Nothing changed") or text:find("Already up to date") or (updates == 0 and kind == "fetch") then
     return "up to date"
   end

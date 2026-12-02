@@ -166,6 +166,8 @@ output log.
   t     git: set / unset the upstream · jj: track / untrack
   P     push: to the upstream, force with lease (asks), to a new remote
         branch · jj: jj git push, tracking a new bookmark first
+  f     fetch just this branch, nothing else; on a local branch, the remote
+        branch it tracks
   F     fetch all remotes; git also pulls (rebase or fast-forward only)
   d     diff your work against it
   O     the output pane; <CR> there shows a command's full output

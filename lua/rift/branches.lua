@@ -703,9 +703,9 @@ end
 
 function Branches:winbar_keys()
   if self.adapter.kind == "jj" then
-    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
+    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch all" }, { "/", "search" }, { "?", "keys" } }
   end
-  return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
+  return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch all" }, { "/", "search" }, { "?", "keys" } }
 end
 
 -- The right pane: the selected branch's latest commits, then the output log.
@@ -1128,6 +1128,39 @@ function Branches:push()
   remote.push_menu(self.adapter, r and r.kind == "local" and r.name or nil)
 end
 
+--- Fetch just the branch under the cursor: a remote row fetches itself, a local
+--- row its remote twin (the upstream, or in jj the tracked remote bookmark).
+function Branches:fetch_one()
+  local r = self:selected()
+  if not r then
+    return
+  end
+  local a = self.adapter
+  util.spawn(function()
+    if r.kind == "remote" then
+      return remote.fetch_branch(a, r.remote, r.branch)
+    elseif r.kind ~= "local" then
+      return util.notify("f fetches a branch: tags come with F")
+    end
+    if a.kind == "jj" then
+      local twin = r.upstream or r.untracked_remote
+      if not twin then
+        return util.notify(r.name .. " isn't on any remote yet: P pushes it")
+      end
+      local branch, rem = twin:match("^(.*)@([^@]+)$")
+      return remote.fetch_branch(a, rem, branch)
+    end
+    local b = remote.git_branch(a, r.name)
+    if not (b and b.upstream) then
+      return util.notify(r.name .. " has no upstream: t picks one")
+    end
+    if not vim.tbl_contains(remote.remotes(a), b.remote) then
+      return util.notify(r.name .. " tracks " .. b.upstream .. ", which isn't on a remote")
+    end
+    return remote.fetch_branch(a, b.remote, b.dest)
+  end)
+end
+
 function Branches:diff()
   local r = self:selected()
   if not r then
@@ -1158,6 +1191,7 @@ Branches.actions = {
   track = { "track a remote branch · stop tracking", function(s) s:track() end },
   push = { "push menu: push, force with lease, push as…", function(s) s:push() end },
   fetch = { "fetch and pull menu", function(s) remote.fetch_menu(s.adapter) end },
+  fetch_one = { "fetch just this branch (on a local one: its remote branch)", function(s) s:fetch_one() end },
   diff = { "diff your work against this branch", function(s) s:diff() end },
   copy = { "copy the name", function(s) s:copy() end },
   undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last operation (op log)"), function(s) ops.undo(s.adapter) end },
@@ -1176,7 +1210,7 @@ Branches.actions = {
 
 Branches.help_groups = {
   { "Branches", { "checkout", "edit", "new", "rename", "delete", "track", "diff", "copy" } },
-  { "Remotes", { "push", "fetch", "output" } },
+  { "Remotes", { "push", "fetch_one", "fetch", "output" } },
   { "View", { "search", "clear", "toggle", "widen", "undo", "status", "log", "shelf", "refresh", "close", "help" } },
 }
 
