@@ -727,8 +727,11 @@ local cases = {
       local loads, remote_lists = 0, 0
       for _, cmd in ipairs(cmds) do
         local line = table.concat(cmd, " ")
-        if cmd[1] == "jj" and line:find("bookmark list -T", 1, true) then
+        if cmd[1] == "jj" and line:find("bookmark list --all-remotes -T if(remote", 1, true) then
           loads = loads + 1
+        end
+        if cmd[1] == "jj" and (line:find("bookmark list -T", 1, true) or line:find("bookmark list --tracked", 1, true)) then
+          loads = loads + 100 -- every bookmark comes from the one list
         end
         if cmd[1] == "jj" and line:find("git remote list", 1, true) then
           remote_lists = remote_lists + 1

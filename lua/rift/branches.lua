@@ -248,7 +248,7 @@ local function load_git(self)
   self.data = { locals = locals, remotes = groups, tags = tags, all = all, shown = shown, has_remotes = #remotes > 0, saved = saved }
 end
 
-local JJ_FULL = table.concat({
+local JJ_FIELDS = table.concat({
   "name",
   'if(remote, remote, "")',
   "tracked",
@@ -259,10 +259,21 @@ local JJ_FULL = table.concat({
   'if(normal_target, normal_target.committer().timestamp().ago(), "")',
   'if(normal_target, normal_target.description().first_line(), "")',
   'if(remote, if(tracked, if(tracking_present, tracking_behind_count.lower() ++ "/" ++ tracking_ahead_count.lower(), ""), ""), "")',
-}, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
+}, ' ++ "\\x1f" ++ ')
+local JJ_FULL = JJ_FIELDS .. ' ++ "\\x1e"'
 
--- Remote bookmarks by name only: no commit is loaded for any of them.
-local JJ_NAMES = 'if(remote, name ++ "\\x1f" ++ remote ++ "\\x1f" ++ tracked ++ "\\x1e", "")'
+--- Every bookmark in one list: each remote one by name only (no commit loaded),
+--- and a full row (\x1d first, \x1d\x1e last) for yours, the tracked ones and trunk's.
+local JJ_ONE = 'if(remote, name ++ "\\x1f" ++ remote ++ "\\x1f" ++ tracked ++ "\\x1e", "") ++ if(!remote || tracked || '
+  .. table.concat(
+    vim.tbl_map(function(n)
+      return ("name == %q"):format(n)
+    end, TRUNKS),
+    " || "
+  )
+  .. ', "\\x1d" ++ '
+  .. JJ_FIELDS
+  .. ' ++ "\\x1d\\x1e", "")'
 
 local function jj_records(res)
   if res.code ~= 0 then
@@ -294,7 +305,7 @@ local function jj_all_remotes(res, locals)
   end
   local by = {}
   local n = 0
-  for name, rem, tracked in res.stdout:gmatch("\n*([^\31\30]*)\31([^\31\30]*)\31([^\31\30]*)\30") do
+  for name, rem, tracked in res.stdout:gmatch("\n*([^\29\31\30]*)\31([^\29\31\30]*)\31([^\29\31\30]*)\30") do
     if name ~= "" and rem ~= "" and rem ~= "git" then
       local list = by[rem]
       if not list then
@@ -323,27 +334,15 @@ end
 
 local function load_jj(self)
   local a = self.adapter
-  -- One round of jj calls, all at once (each has a fixed cost in a big repo): the
-  -- full rows of your bookmarks, of their tracked remotes and of trunk's on every
-  -- remote; where @ is; every remote name; the remotes.
-  local trunks = vim.tbl_map(function(n)
-    return "exact:" .. n
-  end, TRUNKS)
+  -- Each jj call has a fixed cost that grows with the number of bookmarks, so one
+  -- list has them all (full rows only for yours, their tracked remotes and trunk's),
+  -- next to where @ is and the remotes.
   local res = util.all({
     function()
-      return a:run({ "bookmark", "list", "-T", JJ_FULL })
-    end,
-    function()
-      return a:run({ "bookmark", "list", "--tracked", "-T", JJ_FULL })
-    end,
-    function()
-      return a:run(vim.list_extend({ "bookmark", "list", "--all-remotes", "-T", JJ_FULL }, trunks))
+      return a:run({ "bookmark", "list", "--all-remotes", "-T", JJ_ONE })
     end,
     function()
       return remote.jj_here(a)
-    end,
-    function()
-      return self.all and a:run({ "bookmark", "list", "--all-remotes", "-T", JJ_NAMES }) or false
     end,
     function()
       return remote.remotes(a)
@@ -351,19 +350,27 @@ local function load_jj(self)
   })
   local failed = { code = 1, stderr = "jj bookmark list failed" }
   local recs, seen = {}, {}
-  local function add(list)
-    for _, rec in ipairs(jj_records(list or failed)) do
-      local name, rem = rec:match("^([^\31]*)\31([^\31]*)")
-      local k = (name or "") .. "@" .. (rem or "")
-      if name and not seen[k] then
-        seen[k] = true
-        recs[#recs + 1] = rec
-      end
+  local function keep(rec)
+    local name, rem = rec:match("^([^\31]*)\31([^\31]*)")
+    local k = (name or "") .. "@" .. (rem or "")
+    if name and not seen[k] then
+      seen[k] = true
+      recs[#recs + 1] = rec
     end
   end
-  add(res[1])
-  add(res[2])
-  add(res[3])
+  local function add(list)
+    for _, rec in ipairs(jj_records(list or failed)) do
+      keep(rec)
+    end
+  end
+  local list = res[1] or failed
+  if list.code ~= 0 then
+    error(util.first_line(list.stderr))
+  end
+  -- The full rows: each starts with \x1d, so finding them skips the name-only ones.
+  for rec in list.stdout:gmatch("\29([^\29\30]*)\29\30") do
+    keep(rec)
+  end
   local local_names = {}
   for _, rec in ipairs(recs) do
     local name, rem = rec:match("^([^\31]*)\31([^\31]*)")
@@ -373,10 +380,10 @@ local function load_jj(self)
   end
   -- A remote bookmark named like one of yours but not tracked: rare, so its full
   -- row costs a second round only when there is one.
-  local names_res = res[5]
+  local names_res = list
   if names_res and names_res.code == 0 then
     local extra, n = {}, 0
-    for name, rem, tracked in names_res.stdout:gmatch("\n*([^\31\30]*)\31([^\31\30]*)\31([^\31\30]*)\30") do
+    for name, rem, tracked in names_res.stdout:gmatch("\n*([^\29\31\30]*)\31([^\29\31\30]*)\31([^\29\31\30]*)\30") do
       if local_names[name] and tracked ~= "true" and rem ~= "git" and not seen[name .. "@" .. rem] then
         extra[#extra + 1] = "exact:" .. name
       end
@@ -390,10 +397,10 @@ local function load_jj(self)
     end
   end
   local here = {}
-  for _, n in ipairs(res[4] or {}) do
+  for _, n in ipairs(res[2] or {}) do
     here[n] = true
   end
-  local remotes = res[6] or {}
+  local remotes = res[3] or {}
   local locals, by_remote, order = {}, {}, {}
   local by_name = {}
   for _, rec in ipairs(recs) do
@@ -463,7 +470,7 @@ local function load_jj(self)
   local all
   local saved = saved_names.read(a, self.all and remotes or order)
   if self.all then
-    all = jj_all_remotes(res[5] or failed, by_name)
+    all = jj_all_remotes(list, by_name)
     add_unfetched(saved, all, function(rem, branch)
       return { full = branch .. "@" .. rem, name = branch .. "@" .. rem, local_name = by_name[branch] and branch or nil }
     end)
