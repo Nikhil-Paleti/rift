@@ -125,4 +125,34 @@ return {
       H.eq(nil, (hunks.move(from, to, "to", 4, 4)))
     end,
   },
+  {
+    "util.sort sorts like table.sort, keeps equal rows in order, and yields in a coroutine",
+    function()
+      local util = require("rift.util")
+      math.randomseed(3)
+      for _, n in ipairs({ 0, 1, 2, 3, 7, 100, 4097, 30001 }) do
+        local list, want = {}, {}
+        for i = 1, n do
+          list[i] = { k = math.random(1, 50), i = i }
+          want[i] = list[i]
+        end
+        table.sort(want, function(x, y)
+          return x.k < y.k or (x.k == y.k and x.i < y.i)
+        end)
+        local got
+        local done = false
+        util.spawn(function()
+          got = util.sort(list, function(x, y)
+            return x.k < y.k
+          end)
+          done = true
+        end)
+        vim.wait(5000, function()
+          return done
+        end)
+        H.eq(true, got == list)
+        H.eq(want, list)
+      end
+    end,
+  },
 }
