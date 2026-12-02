@@ -735,6 +735,32 @@ return {
     end,
   },
   {
+    "pending comments kept from before the PR got new commits stay on the commit they were written on",
+    function()
+      local pr = require("rift.pr")
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 4, 0 })
+      H.keys("c")
+      write_and_send("Return a named constant here")
+      H.settle()
+      local old = H.sh(dir, "git rev-parse feature")
+      -- A restart, and meanwhile the PR got a new commit.
+      vim.cmd("RiftClose")
+      pr.drafts = {}
+      H.sh(dir, "git checkout -q feature && git commit -q --allow-empty -m more")
+      write_pr(d, dir, { threads = {} })
+      H.ok(H.sh(dir, "git rev-parse feature") ~= old, "the PR moved on")
+      v = open_pr(dir, d)
+      H.eq(1, #v.spec.pr.pending)
+      H.eq(old, v.spec.pr.head, "shown on the commit the comment was written on")
+      H.contains(table.concat(H.notes, "\n"), "has new commits since you wrote your 1 pending comments")
+    end,
+  },
+  {
     "the PR list's other views are rows at the end without snacks",
     function()
       local dir, d = H.git_repo(), gh_dir()
