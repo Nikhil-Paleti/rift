@@ -8,14 +8,16 @@
 -- no per-branch commit reads, and / searches whatever is loaded. Those rows
 -- get their date and subject a page at a time, only once they're drawn.
 -- Branches the last names refresh (n in the fetch menu) saw on the remote but
--- that aren't fetched yet show there too, marked "not fetched": f fetches one.
+-- that aren't fetched yet show there too, lighter: f fetches one. A fetched
+-- remote branch the refresh saw at a commit you don't have gets a ↓: origin
+-- has moved on since you fetched it.
 local api = vim.api
 local util = require("rift.util")
 local ops = require("rift.ops")
 local screen = require("rift.screen")
 local output = require("rift.output")
 local remote = require("rift.remote")
-local names = require("rift.names")
+local saved_names = require("rift.names")
 
 local M = {}
 
@@ -123,8 +125,8 @@ end
 
 --- Add the branches the last names refresh saw on each remote that aren't
 --- fetched: `all` is remote -> rows; shape(remote, branch) makes a row's names.
-local function add_unfetched(a, remotes, all, shape)
-  for rem, saved in pairs(names.read(a, remotes)) do
+local function add_unfetched(saved_by_remote, all, shape)
+  for rem, saved in pairs(saved_by_remote) do
     local list = all[rem] or {}
     all[rem] = list
     local have = {}
@@ -230,13 +232,14 @@ local function load_git(self)
     tags[#tags + 1] = { kind = "tag", lazy = true, full = e[1], name = e[1]:sub(#"refs/tags/" + 1), id = e[2] }
   end
   local all
+  local saved = saved_names.read(a, remotes)
   if self.all then
     all = git_all_remotes(a, remotes, tracked)
-    add_unfetched(a, remotes, all, function(rem, branch)
+    add_unfetched(saved, all, function(rem, branch)
       return { full = ("refs/remotes/%s/%s"):format(rem, branch), name = rem .. "/" .. branch }
     end)
   end
-  self.data = { locals = locals, remotes = groups, tags = tags, all = all, shown = shown, has_remotes = #remotes > 0 }
+  self.data = { locals = locals, remotes = groups, tags = tags, all = all, shown = shown, has_remotes = #remotes > 0, saved = saved }
 end
 
 local JJ_FULL = table.concat({
@@ -395,9 +398,10 @@ local function load_jj(self)
     return x.name < y.name
   end)
   local all
+  local saved = saved_names.read(a, self.all and remote.remotes(a) or order)
   if self.all then
     all = jj_all_remotes(res[3] or { code = 1, stderr = "jj bookmark list failed" }, by_name)
-    add_unfetched(a, remote.remotes(a), all, function(rem, branch)
+    add_unfetched(saved, all, function(rem, branch)
       return { full = branch .. "@" .. rem, name = branch .. "@" .. rem, local_name = by_name[branch] and branch or nil }
     end)
     for rem in pairs(all) do
@@ -418,7 +422,7 @@ local function load_jj(self)
     local g = util.system({ "git", "-C", a.root, "remote" })
     has = g.code == 0 and vim.trim(g.stdout) ~= ""
   end
-  self.data = { locals = locals, remotes = groups, tags = {}, all = all, shown = shown, has_remotes = has }
+  self.data = { locals = locals, remotes = groups, tags = {}, all = all, shown = shown, has_remotes = has, saved = saved }
 end
 
 function Branches:load()
@@ -507,6 +511,41 @@ function Branches:fill_dates(rows)
       end
     end
     if self:valid() then
+      self:render()
+    end
+  end)
+end
+
+--- The commit the last names refresh saw `r` at on its remote, when that
+--- differs from the one fetched here (nil: same, unknown, or not fetched).
+function Branches:origin_tip(r)
+  if r.kind ~= "remote" or r.unfetched or not r.id then
+    return nil
+  end
+  local saved = self.data.saved and self.data.saved[r.remote]
+  local tip = saved and saved.by[r.branch]
+  return tip and tip ~= r.id and tip or nil
+end
+
+--- Mark drawn rows whose remote tip (from the last names refresh) isn't here:
+--- the remote has commits you haven't fetched. A tip you do have means your
+--- copy is newer than the refresh, so no mark. One cat-file for the page.
+function Branches:check_behind(rows)
+  local a = self.adapter
+  util.spawn(function()
+    local tips = {}
+    for _, r in ipairs(rows) do
+      tips[#tips + 1] = self:origin_tip(r)
+    end
+    local ok, missing = pcall(saved_names.missing, a, tips)
+    missing = ok and missing or {}
+    local any = false
+    for _, r in ipairs(rows) do
+      local tip = self:origin_tip(r)
+      r.behind_origin = tip and missing[tip] or false
+      any = any or r.behind_origin
+    end
+    if any and self:valid() then
       self:render()
     end
   end)
@@ -639,6 +678,9 @@ function Branches:row(b, r)
     if r.trunk then
       chunks[#chunks + 1] = { (#chunks > 4 and " · " or "") .. "trunk", "RiftDim" }
     end
+    if r.behind_origin then
+      vim.list_extend(chunks, { { " " }, { "↓", "RiftRemoved" } })
+    end
   end
   b:add(chunks, { kind = "ref", id = r.kind .. ":" .. r.full, ref = r }, { right = self:fit(chunks, right_of(r)) })
 end
@@ -665,6 +707,10 @@ function Branches:rows(b, key, list)
       r.dating = true
       self.undated[#self.undated + 1] = r
     end
+    if r.behind_origin == nil and not r.checking and self:origin_tip(r) then
+      r.checking = true
+      self.unchecked[#self.unchecked + 1] = r
+    end
     self:row(b, r)
   end
   if #list > limit then
@@ -677,6 +723,7 @@ function Branches:render_list(b)
   local a = self.adapter
   self.limit = self.limit or {}
   self.undated = {}
+  self.unchecked = {}
   local match = matcher(self.query)
   -- What each section shows: what's loaded, narrowed to the search.
   local locals = filter(d.locals, match)
@@ -742,6 +789,9 @@ function Branches:render_list(b)
   end
   if #self.undated > 0 then
     self:fill_dates(self.undated)
+  end
+  if #self.unchecked > 0 then
+    self:check_behind(self.unchecked)
   end
 end
 
@@ -809,6 +859,8 @@ function Branches:render_side()
       side_line(lines, marks, { { " " }, { r.name, "RiftStrong" } })
       if r.unfetched then
         side_line(lines, marks, { { "   " }, { "not fetched yet · f fetches it", "RiftDim" } })
+      elseif r.behind_origin then
+        side_line(lines, marks, { { "   " }, { "↓", "RiftRemoved" }, { " " .. r.remote .. " has newer commits · f fetches them", "RiftDim" } })
       end
       for _, c in ipairs(commits) do
         side_line(lines, marks, { { "   " }, { c.short, "RiftHash" }, { " " }, { c.subject ~= "" and c.subject or "(no description)", c.subject ~= "" and "RiftFile" or "RiftDim" } })

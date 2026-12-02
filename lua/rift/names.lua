@@ -43,25 +43,49 @@ local function file(a, rem)
   end))
 end
 
---- Every remote's saved names: { [remote] = { names = { {branch, id}… }, time } }.
---- Remotes never refreshed are left out.
+local memo = {} -- path -> { mtime, names, by } so a view refresh doesn't re-read 70k lines
+
+--- Every remote's saved names: { [remote] = { names = { {branch, id}… },
+--- by = { [branch] = id }, time } }. Remotes never refreshed are left out.
 function M.read(a, remotes)
   local out = {}
   for _, rem in ipairs(remotes) do
     local path = file(a, rem)
-    local f = path and io.open(path, "rb")
-    if f then
-      local list = {}
-      for line in f:lines() do
-        local id, branch = line:match("^(%x+)\t(.+)$")
-        if id then
-          list[#list + 1] = { branch, id }
+    local st = path and vim.uv.fs_stat(path)
+    if st then
+      local m = memo[path]
+      if not (m and m.mtime == st.mtime.sec and m.nsec == st.mtime.nsec and m.size == st.size) then
+        local list, by = {}, {}
+        local f = io.open(path, "rb")
+        if f then
+          for line in f:lines() do
+            local id, branch = line:match("^(%x+)\t(.+)$")
+            if id then
+              list[#list + 1] = { branch, id }
+              by[branch] = id
+            end
+          end
+          f:close()
         end
+        m = { mtime = st.mtime.sec, nsec = st.mtime.nsec, size = st.size, names = list, by = by }
+        memo[path] = m
       end
-      f:close()
-      local st = vim.uv.fs_stat(path)
-      out[rem] = { names = list, time = st and st.mtime.sec or 0 }
+      out[rem] = { names = m.names, by = m.by, time = m.mtime }
     end
+  end
+  return out
+end
+
+--- Which of these commit ids aren't in the repo: { [id] = true }.
+function M.missing(a, ids)
+  local dir = M.git_dir(a)
+  if not dir or #ids == 0 then
+    return {}
+  end
+  local res = util.system({ "git", "--git-dir", dir, "cat-file", "--batch-check" }, { stdin = table.concat(ids, "\n") .. "\n" })
+  local out = {}
+  for id in res.stdout:gmatch("(%x+) missing") do
+    out[id] = true
   end
   return out
 end
