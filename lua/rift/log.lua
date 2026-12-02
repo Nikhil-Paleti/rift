@@ -46,7 +46,7 @@ M.actions = {
   new = { util.by_kind(nil, "new change on top"), function(l) l:new_change() end },
   finish = { "finish the edit", function(l) ops.finish(l.adapter) end },
   abort = { "abort the edit", function(l) ops.abort(l.adapter) end },
-  undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last operation (op log)"), function(l) ops.undo(l.adapter) end },
+  undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last jj operation (any, not just rift's)"), function(l) ops.undo(l.adapter) end },
   describe = { util.by_kind("reword this commit", "describe this commit"), function(l) l:with(function(c) require("rift.rewrite").reword(l.adapter, c, l.win) end) end },
   squash = { "squash into its parent, keeping the parent's message", function(l) l:with(function(c) require("rift.rewrite").squash(l.adapter, c) end) end },
   drop = { util.by_kind("drop this commit", "abandon this commit"), function(l) l:with(function(c) require("rift.rewrite").drop(l.adapter, c) end) end },
@@ -59,7 +59,7 @@ M.actions = {
   status = { "status view", function(l) require("rift.screen").go("status", l.adapter) end },
   branches = { "branches and remotes", function(l) require("rift.screen").go("branches", l.adapter) end },
   shelf = { util.shelf_name, function(l) require("rift.screen").go("shelf", l.adapter) end },
-  fetch = { "fetch and pull menu", function(l) require("rift.remote").fetch_menu(l.adapter) end },
+  fetch = { util.by_kind("fetch and pull menu", "fetch menu"), function(l) require("rift.remote").fetch_menu(l.adapter) end },
   menu = { "all actions for this commit", function(l) l:menu() end },
   widen = { "this branch ⇄ all history", function(l) l:widen() end },
   revs = { "show another revset or range", function(l) l:ask_revs() end },
@@ -926,7 +926,7 @@ function Log:menu()
   add("b", a.kind == "jj" and "set a bookmark here" or "new branch here", function()
     rw.bookmark(a, c)
   end)
-  add("u", a.kind == "jj" and "undo the last operation" or "undo the last change to the branch (reflog)", function()
+  add("u", a.kind == "jj" and "undo the last jj operation" or "undo the last change to the branch (reflog)", function()
     ops.undo(a)
   end)
   add("y", "copy " .. (a.kind == "jj" and "change id" or "commit id"), function()
@@ -941,8 +941,15 @@ function Log:help()
   local describe = function(name)
     return M.actions[name] and M.actions[name][1] or name
   end
+  -- C / A only while a commit is being edited or a rebase is stopped.
+  local groups = {}
+  for _, g in ipairs(HELP_GROUPS) do
+    groups[#groups + 1] = { g[1], vim.tbl_filter(function(name)
+      return self.state or (name ~= "finish" and name ~= "abort")
+    end, g[2]) }
+  end
   require("rift.help").open(nil, {
-    groups = HELP_GROUPS,
+    groups = groups,
     scopes = { "log" },
     adapter = self.adapter,
     describe = describe,
