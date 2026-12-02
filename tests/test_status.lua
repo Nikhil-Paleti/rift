@@ -395,6 +395,42 @@ return {
     end,
   },
   {
+    "git: a file open in another Neovim opens read-only, and x won't change it",
+    function()
+      local dir = git_hunks()
+      local swapdir = H.tmpdir("swap")
+      local saved = { vim.o.swapfile, vim.o.directory, vim.o.updatecount }
+      -- The test runner has no swap files (headless: updatecount 0); a real Neovim does.
+      vim.o.swapfile, vim.o.updatecount = true, 200
+      vim.o.directory = swapdir .. "//"
+      local other = vim.system({ "nvim", "--headless", "--clean", "--cmd", "set directory=" .. swapdir .. "//", dir .. "/list.txt" }, { stdin = true })
+      local function cleanup()
+        pcall(other.kill, other, 9)
+        vim.o.swapfile, vim.o.directory, vim.o.updatecount = saved[1], saved[2], saved[3]
+      end
+      local made = vim.wait(10000, function()
+        return #vim.fn.glob(swapdir .. "/*", false, true) > 0
+      end, 20)
+      local ok, err = pcall(function()
+        H.ok(made, "the other Neovim made a swap file")
+        local v = H.status(dir)
+        open_right(v, "list.txt", 3)
+        local buf = api.nvim_win_get_buf(v.wins.right)
+        H.ok(vim.bo[buf].readonly, "read-only")
+        H.ok(not vim.bo[buf].modifiable, "not modifiable")
+        H.answer(true, function()
+          H.keys("Vx")
+          H.settle()
+        end)
+        H.eq(long({ [3] = "three", [25] = "twenty-five" }), H.read(dir, "list.txt"))
+      end)
+      cleanup()
+      if not ok then
+        error(err, 0)
+      end
+    end,
+  },
+  {
     "the hint bar sits at the bottom, follows focus and never keeps it",
     function()
       local v = H.status(H.git_repo())
