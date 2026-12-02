@@ -299,6 +299,108 @@ return {
       H.eq(p.win, api.nvim_get_current_win())
     end,
   },
+  {
+    "git: c cherry-picks a commit from another branch onto HEAD, and u undoes it",
+    function()
+      local dir = H.git_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      local head = H.sh(dir, "git rev-parse HEAD")
+      H.keys("c")
+      H.eq(head, H.sh(dir, "git rev-parse HEAD"))
+      H.contains(table.concat(H.notes, "\n"), "already on your branch")
+      with_input("HEAD..main", function()
+        H.keys("/")
+      end)
+      H.log_goto(l, "main-2")
+      H.keys("c")
+      H.eq({ "main-2", "f3", "f2", "f1" }, subjects(dir))
+      H.eq("# demo\n\nmain moved on", H.sh(dir, "git show HEAD:README.md"))
+      H.eq("feature", H.sh(dir, "git branch --show-current"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.eq("scratch\n", H.read(dir, "notes.txt"))
+      H.eq(nil, require("rift.ops").state(l.adapter))
+      local asked = H.answer(true, function()
+        H.keys("u")
+      end)
+      H.eq(1, #asked)
+      H.eq({ "f3", "f2", "f1" }, subjects(dir))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: c stops on a conflict like a rebase; resolve, stage, C finishes",
+    function()
+      local dir = H.git_repo()
+      -- On main, a commit that changes the line f1 changed on feature.
+      H.sh(dir, "git stash -q -u && git checkout -q main")
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 3\nend\nreturn M\n")
+      H.sh(dir, "git commit -qam main-3 && git checkout -q feature && git stash pop -q")
+      local l = H.open_log(dir)
+      with_input("HEAD..main", function()
+        H.keys("/")
+      end)
+      H.log_goto(l, "main-3")
+      H.keys("c")
+      local st = require("rift.ops").state(l.adapter)
+      H.ok(st, "the pick stopped")
+      H.eq(1, st.conflicts)
+      H.contains(table.concat(H.notes, "\n"), "cherry-pick stopped on 1 conflicted file")
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 3\nend\nreturn M\n")
+      H.sh(dir, "git add src/app.lua")
+      api.nvim_set_current_win(l.win)
+      H.keys("C")
+      H.eq(nil, require("rift.ops").state(l.adapter))
+      H.eq({ "main-3", "f3", "f2", "f1" }, subjects(dir))
+      H.contains(H.sh(dir, "git show HEAD:src/app.lua"), "return 3")
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: A aborts a conflicted cherry-pick and puts your work back",
+    function()
+      local dir = H.git_repo()
+      H.sh(dir, "git stash -q -u && git checkout -q main")
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 3\nend\nreturn M\n")
+      H.sh(dir, "git commit -qam main-3 && git checkout -q feature && git stash pop -q")
+      local head = H.sh(dir, "git rev-parse HEAD")
+      local l = H.open_log(dir)
+      with_input("HEAD..main", function()
+        H.keys("/")
+      end)
+      H.log_goto(l, "main-3")
+      H.keys("c")
+      H.ok(require("rift.ops").state(l.adapter), "the pick stopped")
+      api.nvim_set_current_win(l.win)
+      H.answer(true, function()
+        H.keys("A")
+      end)
+      H.eq(nil, require("rift.ops").state(l.adapter))
+      H.eq(head, H.sh(dir, "git rev-parse HEAD"))
+      H.eq("feature", H.sh(dir, "git branch --show-current"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+    end,
+  },
+  {
+    "git: c on a commit whose change is already here picks nothing",
+    function()
+      local dir = H.git_repo()
+      -- A commit on main that makes the same change f3 made.
+      H.sh(dir, "git stash -q -u && git checkout -q main")
+      H.write(dir, "src/new.lua", "return 'new'\n")
+      H.sh(dir, "git add -A && git commit -qm same-as-f3 && git checkout -q feature && git stash pop -q")
+      local head = H.sh(dir, "git rev-parse HEAD")
+      local l = H.open_log(dir)
+      with_input("HEAD..main", function()
+        H.keys("/")
+      end)
+      H.log_goto(l, "same-as-f3")
+      H.keys("c")
+      H.eq(head, H.sh(dir, "git rev-parse HEAD"))
+      H.eq(nil, require("rift.ops").state(l.adapter))
+      H.contains(table.concat(H.notes, "\n"), "already applied")
+    end,
+  },
   -- jj ----------------------------------------------------------------------------
   {
     "jj: d describes any change, s squashes, x abandons",
@@ -423,6 +525,57 @@ return {
       H.contains(vim.tbl_map(function(f)
         return f.section .. " " .. f.path
       end, v.files), "wc src/new.lua")
+    end,
+  },
+  {
+    "jj: c duplicates a change under @, and u undoes it",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      local l = H.open_log(dir)
+      H.log_goto(l, "f2")
+      local op = H.sh(dir, "jj op log -n 1 --no-graph -T id 2>/dev/null")
+      H.keys("c")
+      H.eq(op, H.sh(dir, "jj op log -n 1 --no-graph -T id 2>/dev/null"))
+      H.contains(table.concat(H.notes, "\n"), "already below @")
+      with_input("main", function()
+        H.keys("/")
+      end)
+      H.log_goto(l, "main-2")
+      H.keys("c")
+      H.eq("main-2", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("f3", H.sh(dir, "jj log --no-graph -r @-- -T description 2>/dev/null"))
+      H.eq("main-2", H.sh(dir, "jj log --no-graph -r main -T description 2>/dev/null"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.eq("# demo\n\nmain moved on\n", H.read(dir, "README.md"))
+      H.keys("u")
+      H.eq("f3", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("# demo\n", H.read(dir, "README.md"))
+    end,
+  },
+  {
+    "jj: c with a conflict says how to resolve it",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      -- On main, a change to the line f1 changed.
+      local wc = H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null")
+      H.sh(dir, "jj new main 2>/dev/null")
+      H.write(dir, "src/app.lua", "local M = {}\nfunction M.run()\n  return 3\nend\nreturn M\n")
+      H.sh(dir, "jj commit -m main-3 2>/dev/null && jj abandon @ 2>/dev/null && jj edit " .. wc .. " 2>/dev/null")
+      local l = H.open_log(dir)
+      l.revs = "children(main)"
+      l:refresh()
+      H.settle()
+      H.log_goto(l, "main-3")
+      H.keys("c")
+      H.eq("main-3", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("true", H.sh(dir, "jj log --no-graph -r @- -T conflict 2>/dev/null"))
+      H.contains(table.concat(H.notes, "\n"), "with conflicts")
     end,
   },
 }

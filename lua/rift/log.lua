@@ -51,6 +51,7 @@ M.actions = {
   squash = { "squash into its parent, keeping the parent's message", function(l) l:with(function(c) require("rift.rewrite").squash(l.adapter, c) end) end },
   drop = { util.by_kind("drop this commit", "abandon this commit"), function(l) l:with(function(c) require("rift.rewrite").drop(l.adapter, c) end) end },
   rebase = { "rebase this and what's above it onto…", function(l) l:with(function(c) require("rift.rewrite").rebase(l.adapter, c) end) end },
+  cherry_pick = { util.by_kind("cherry-pick it onto HEAD", "cherry-pick it under @ (jj duplicate)"), function(l) l:with(function(c) require("rift.rewrite").cherry_pick(l.adapter, c) end) end },
   bookmark = { util.by_kind("new branch here", "set a bookmark here"), function(l) l:with(function(c) require("rift.rewrite").bookmark(l.adapter, c) end) end },
   split = { util.by_kind(nil, "split this change: edit it, then S in status"), function(l) l:with(function(c) require("rift.rewrite").split(l.adapter, c) end) end },
   plan = { "reorder plan: reorder, drop and fold commits at once", function(l) require("rift.plan").open(l) end },
@@ -72,7 +73,7 @@ M.actions = {
 
 local HELP_GROUPS = {
   { "Commits", { "open", "edit", "new", "menu", "copy", "next", "prev" } },
-  { "Rewriting", { "describe", "squash", "drop", "rebase", "split", "plan", "bookmark" } },
+  { "Rewriting", { "describe", "squash", "drop", "rebase", "cherry_pick", "split", "plan", "bookmark" } },
   { "Editing", { "finish", "abort", "resolve", "undo" } },
   { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "close", "help" } },
 }
@@ -879,6 +880,11 @@ function Log:menu()
   add("r", "rebase " .. (a.kind == "jj" and "it and its descendants" or (c.base and "the branch" or "it and the commits above")) .. " onto…", function()
     rw.rebase(a, c)
   end)
+  if not c.wc and not c.head then
+    add("c", a.kind == "jj" and "cherry-pick it under @" or "cherry-pick it onto HEAD", function()
+      rw.cherry_pick(a, c)
+    end)
+  end
   if a.kind == "jj" and not c.immutable then
     add("S", "split it", function()
       rw.split(a, c)

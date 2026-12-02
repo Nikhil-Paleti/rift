@@ -58,7 +58,10 @@ end
 --- With opts.edit, stopping at an `edit` line is fine: it returns "stopped".
 local function git_rebase(a, base, todo, what, opts)
   local file = tmpfile(todo)
-  local res = a:run({ "rebase", "--interactive", "--autostash", base or "--root" }, {
+  local args = { "rebase", "--interactive", "--autostash" }
+  vim.list_extend(args, opts and opts.args or {})
+  args[#args + 1] = base or "--root"
+  local res = a:run(args, {
     env = { GIT_SEQUENCE_EDITOR = "cp " .. vim.fn.shellescape(file), GIT_EDITOR = "true" },
   })
   vim.fn.delete(file)
@@ -315,6 +318,56 @@ function M.rebase(a, c)
       end
       ops.refresh_all()
     end)
+  end)
+end
+
+-- Cherry-pick ----------------------------------------------------------------------
+
+--- Copy commit `c` onto where you are. git: a one-line rebase todo
+--- (`pick <id>` onto HEAD), so conflicts stop like any rift rebase (resolve
+--- and stage, C finishes, A aborts) and u undoes it from the branch reflog.
+--- jj: `jj duplicate <rev> -B @`, so the copy lands under your working copy,
+--- on top of your stack, the way git's lands on HEAD.
+function M.cherry_pick(a, c)
+  util.spawn(function()
+    if busy(a) then
+      return
+    end
+    if a.kind == "jj" then
+      if c.wc then
+        return util.warn(c.short .. " is @, your working copy: pick a commit from another branch")
+      end
+      local mine = a:run({ "log", "--no-graph", "-r", ("(%s) & ::@"):format(c.id), "-T", '"x"' })
+      if vim.trim(mine.stdout) ~= "" then
+        return util.warn(c.short .. " is already below @: W or / shows changes from other branches")
+      end
+      local res = a:run({ "duplicate", c.id, "--insert-before", "@" }, true)
+      if res.code ~= 0 then
+        return fail("couldn't cherry-pick " .. c.short, res)
+      end
+      local conflicted = a:run({ "log", "--no-graph", "-r", "(parents(@) | @) & conflicts()", "-T", '"x"' })
+      if vim.trim(conflicted.stdout) ~= "" then
+        util.warn(("picked %s under @ with conflicts: X on the conflicted change resolves them, u undoes the pick"):format(c.short))
+      else
+        util.notify(("picked %s under @ · u undoes it"):format(c.short))
+      end
+      return ops.refresh_all()
+    end
+    if c.merge then
+      return util.warn(c.short .. " is a merge: rift only cherry-picks plain commits")
+    end
+    if a:run({ "merge-base", "--is-ancestor", c.id, "HEAD" }).code == 0 then
+      return util.warn(c.short .. " is already on your branch: W or / shows commits from other branches")
+    end
+    local before = vim.trim(a:run({ "rev-parse", "HEAD" }).stdout)
+    if git_rebase(a, "HEAD", { "pick " .. c.id }, "cherry-pick", { args = { "--empty=drop" } }) then
+      if vim.trim(a:run({ "rev-parse", "HEAD" }).stdout) == before then
+        util.notify(("%s is already applied here: nothing to pick"):format(c.short))
+      else
+        util.notify(("picked %s onto %s · u undoes it"):format(c.short, a:current_name() or "HEAD"))
+      end
+    end
+    ops.refresh_all()
   end)
 end
 
