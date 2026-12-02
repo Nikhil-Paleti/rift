@@ -168,6 +168,15 @@ return {
       H.eq({ "f3", "f2", "f1" }, vim.tbl_map(function(c)
         return c.subject
       end, p.commits))
+      -- The plan opens above the graph's hint bar, not under it.
+      local lowest, row = nil, -1
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        local r = vim.api.nvim_win_get_position(w)[1]
+        if r > row then
+          lowest, row = w, r
+        end
+      end
+      H.eq(require("rift.hintbar").win(), lowest, "the bar is the lowest window")
       apply_plan({ "pick " .. short(dir, "f2"), "pick " .. short(dir, "f3"), "pick " .. short(dir, "f1") })
       H.eq({ "f2", "f3", "f1" }, subjects(dir))
       H.eq(nil, require("rift.plan").current)
