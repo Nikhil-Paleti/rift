@@ -28,6 +28,9 @@ for _, file in ipairs(files) do
     if not filter or full:find(filter, 1, true) then
       errors = {}
       require("tests.helpers").notes = {}
+      -- Each test keeps its review drafts in a fresh folder, never in your real state dir.
+      require("rift.pr").store_dir = vim.fn.tempname() .. "-review"
+      require("rift.pr").drafts = {}
       local ok, err = xpcall(case[2], debug.traceback)
       if ok and #errors > 0 then
         ok, err = false, "errors were reported:\n" .. table.concat(errors, "\n")

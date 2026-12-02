@@ -20,6 +20,67 @@ M.ns = ns
 --- Unsent comment, reply and review text, kept when you cancel.
 M.drafts = {}
 
+-- Unsent work on a PR (pending code comments, unfinished replies and comments) is kept
+-- on disk too, so leaving the PR, editing code or restarting Neovim loses none of it.
+M.store_dir = nil -- where drafts are kept (default: Neovim's state dir, rift/review)
+
+local function store_file(slug, number)
+  local dir = M.store_dir or (vim.fn.stdpath("state") .. "/rift/review")
+  return ("%s/%s-%d.json"):format(dir, (slug:gsub("[/:]", "_")), number)
+end
+
+--- Save PR `number`'s drafts (and its pending comments, when given) to disk.
+function M.save_review(slug, number, pending)
+  local file = store_file(slug, number)
+  local data = {}
+  local ok, old = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(file), "\n"))
+  end)
+  if ok and type(old) == "table" then
+    data = old
+  end
+  if pending then
+    data.pending = pending
+  end
+  data.drafts = {}
+  local prefix = ("%s:%d:"):format(slug, number)
+  for k, text in pairs(M.drafts) do
+    if k:sub(1, #prefix) == prefix then
+      data.drafts[k] = text
+    end
+  end
+  if (not data.pending or #data.pending == 0) and next(data.drafts) == nil then
+    pcall(vim.fn.delete, file)
+    return
+  end
+  vim.fn.mkdir(vim.fn.fnamemodify(file, ":h"), "p")
+  pcall(vim.fn.writefile, { vim.json.encode(data) }, file)
+end
+
+--- Bring back what was saved for PR `st`: its pending comments and drafts.
+local function load_review(st)
+  local ok, data = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(store_file(st.repo.slug, st.number)), "\n"))
+  end)
+  if not (ok and type(data) == "table") then
+    return
+  end
+  if type(data.pending) == "table" and #st.pending == 0 then
+    st.pending = data.pending
+  end
+  for k, text in pairs(type(data.drafts) == "table" and data.drafts or {}) do
+    M.drafts[k] = M.drafts[k] or text
+  end
+end
+
+--- The key's PR ("owner/name:12:..."), for saving a draft.
+local function save_for_key(key)
+  local slug, number = key:match("^(.-):(%d+):")
+  if slug then
+    M.save_review(slug, tonumber(number))
+  end
+end
+
 --- The PR shown in view `v`, if any.
 function M.state(v)
   return v and v.mode == "files" and v.spec and v.spec.pr or nil
@@ -184,6 +245,7 @@ function M.open(number, opts)
     local st = { git = git, repo = repo, pending = {} }
     apply(st, p)
     st.base = base
+    load_review(st)
     show(st, home)
   end)
 end
@@ -324,7 +386,7 @@ local function range_label(t)
   return ""
 end
 
-local function thread_virt(t, width)
+local function thread_virt(t, width, draft)
   local lines = {}
   if t.resolved then
     local c = t.comments[1] or { author = "", body = "" }
@@ -364,6 +426,11 @@ local function thread_virt(t, width)
     end
   end
   lines[#lines + 1] = foot
+  -- Your unfinished reply, kept until you post it (r) or clear it.
+  if draft and draft ~= "" then
+    lines[#lines + 1] = { { "  ┃ ", "RiftPRPending" }, { "draft reply", "RiftPRPending" }, { " · not posted · r finishes it", "RiftDim" } }
+    body_lines(lines, "  ┃ ", "RiftPRPending", draft, width, "RiftDim")
+  end
   return lines
 end
 
@@ -559,7 +626,7 @@ function M.decorate(v, f, lbuf, rbuf)
   for side in pairs(bufs) do
     for _, t in ipairs(st.threads or {}) do
       if not t.outdated and shows(v, t, f.path, side) then
-        place(side, t, thread_virt(t, width), t.resolved and "✓" or "●", t.resolved and "RiftPRResolved" or "RiftPRThread")
+        place(side, t, thread_virt(t, width, M.drafts[("%s:%d:reply:%s"):format(st.repo.slug, st.number, t.id)]), t.resolved and "✓" or "●", t.resolved and "RiftPRResolved" or "RiftPRThread")
       end
     end
     for _, c in ipairs(st.pending) do
@@ -728,6 +795,8 @@ local function compose(v, opts)
       c.busy = false
       if ok then
         M.drafts[opts.key] = nil
+        c.sent = true
+        save_for_key(opts.key)
         close_composer(c)
       end
     end)
@@ -738,14 +807,27 @@ local function compose(v, opts)
     vim.cmd("stopinsert")
     submit()
   end, map)
-  vim.keymap.set("n", "q", function()
+  -- However it closes without being sent (q, :q, closing the tab), keep what's written.
+  local function keep()
+    if c.sent or c.kept then
+      return
+    end
+    c.kept = true
     local text = text_of(buf)
     if text ~= "" and text ~= (opts.initial or "") then
       M.drafts[opts.key] = text
-      util.notify("draft kept: it comes back next time")
+      save_for_key(opts.key)
+      util.notify("draft kept: it's saved and comes back next time")
+      if v and v:valid() then
+        pcall(M.redecorate, v)
+      end
     end
+  end
+  vim.keymap.set("n", "q", function()
+    keep()
     close_composer(c)
   end, map)
+  api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = keep })
   api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = submit })
   api.nvim_win_set_cursor(c.win, { 1, 0 })
   if initial == "" then
@@ -851,6 +933,7 @@ local function comment(v, sel)
           body = text,
         }
       end
+      M.save_review(st.repo.slug, st.number, st.pending)
       M.redecorate(v)
       return true
     end,
@@ -1033,6 +1116,7 @@ local function submit(v)
         end
         local sent = #st.pending
         st.pending = {}
+        M.save_review(st.repo.slug, st.number, st.pending)
         reload(v, st)
         util.notify(("review submitted: %s%s"):format(e.label:lower(), sent > 0 and (", " .. sent .. " comment" .. (sent == 1 and "" or "s")) or ""))
         return true
@@ -1310,127 +1394,52 @@ function M.refresh_conversation(st)
   end
 end
 
--- Moving files between PRs (jj) ------------------------------------------------------
+-- The PR's stack in the graph -------------------------------------------------------
 
-local function jj_fileset(path)
-  return 'root-file:"' .. path:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
-end
-
---- The file m acts on: the panel row under the cursor, else the open file.
-local function file_here(v)
-  local api_ = vim.api
-  if api_.nvim_get_current_win() == v.wins.panel then
-    local item = v:item_at_cursor()
-    if item and item.kind == "file" then
-      return v.files[item.idx]
-    end
-    return nil
-  end
-  return v.files[v.current or 0]
-end
-
---- m: move a file from this PR to another PR in your chain (jj, your own PRs). Its
---- changes leave this PR's commits and go into the commit you pick, above or below in
---- the stack; jj rebases what's in between. Then it offers to push the stack.
-local function move(v)
+--- 2: the graph of the PR's whole stack (trunk up to its branch, and what's built on
+--- it), any PR. Your own branch is a bookmark already; someone else's is fetched first
+--- (just that branch, untracked), and a PR whose branch is gone (merged, or from a fork)
+--- is fetched from GitHub's copy of its head.
+local function graph(v)
   local a = M.home(v)
   local st = M.state(v)
   if a.kind ~= "jj" then
-    return util.notify("moving files between PRs works in jj repos")
+    return require("rift.screen").go("log", a)
   end
-  local f = file_here(v)
-  if not f then
-    return util.notify("put the cursor on a file of the PR to move it")
-  end
-  local ops = require("rift.ops")
   util.spawn(function()
-    local q = function(s)
-      return '"' .. s:gsub('"', '\\"') .. '"'
+    local remote = require("rift.remote")
+    local q = function(x)
+      return '"' .. x:gsub('"', '\\"') .. '"'
     end
+    local function has(revset)
+      return vim.trim(a:run({ "log", "--no-graph", "-r", revset, "-T", '"x"' }).stdout) ~= ""
+    end
+    local rem = remote.remotes(a)[1] or "origin"
     local head = ("bookmarks(exact:%s)"):format(q(st.head_ref))
-    if vim.trim(a:run({ "log", "--no-graph", "-r", head, "-T", '"x"' }).stdout) == "" then
-      return util.notify(("#%d's branch %s isn't a bookmark here: m moves files between your own PRs"):format(st.number, st.head_ref))
-    end
-    local base = ("(trunk() | bookmarks(exact:%s) | remote_bookmarks(exact:%s))"):format(q(st.base_ref), q(st.base_ref))
-    local mine = ("(::%s ~ ::%s)"):format(head, base)
-    local from = ("(%s & files(%s))"):format(mine, jj_fileset(f.path))
-    local function changes(revset)
-      local res = a:run({ "log", "--no-graph", "-r", revset, "-T", 'change_id ++ "\x1f" ++ change_id.shortest(8) ++ "\x1f" ++ if(description, description.first_line(), "(no description)") ++ "\x1f" ++ local_bookmarks.map(|b| b.name()).join(" ") ++ "\n"' })
-      local out = {}
-      for _, l in ipairs(util.lines(res.stdout)) do
-        local id, short, subject, bms = unpack(vim.split(l, "\x1f", { plain = true }))
-        out[#out + 1] = { id = id, short = short, subject = subject, bookmarks = bms ~= "" and bms or nil }
+    if not has(head) then
+      head = ("remote_bookmarks(exact:%s, exact:%s)"):format(q(st.head_ref), q(rem))
+      remote.fetch_branch(a, rem, st.head_ref)
+      if not has(head) or (st.head and not has(("%s & present(%s)"):format(head, st.head))) then
+        -- Gone or not the PR's branch (a fork): GitHub's copy of the PR head.
+        local ref = ("pr/%d"):format(st.number)
+        util.system({ "git", "fetch", "--quiet", "--no-tags", rem, ("+refs/pull/%d/head:refs/remotes/%s/%s"):format(st.number, rem, ref) }, { cwd = a.root })
+        a:run({ "git", "import" }, true)
+        head = ("remote_bookmarks(exact:%s, exact:%s)"):format(q(ref), q(rem))
+        if not has(head) then
+          return util.warn(("couldn't fetch #%d's commits from %s"):format(st.number, rem))
+        end
       end
-      return out
     end
-    if #changes(from) == 0 then
-      return util.notify(f.path .. " isn't changed in your " .. st.head_ref .. " (push or fetch it first?)")
-    end
-    -- The rest of the chain: changes above this PR (later PRs) and below it (earlier
-    -- ones), down to trunk.
-    local above = changes(("descendants(%s) ~ %s ~ immutable()"):format(head, head))
-    -- (Local main / master / trunk too: a repo without a remote has no trunk()).
-    local below = changes(('(trunk()..%s) ~ %s ~ immutable() ~ ::(bookmarks(exact:"main") | bookmarks(exact:"master") | bookmarks(exact:"trunk"))'):format(base, mine))
-    local items = {}
-    local function add(c, where)
-      items[#items + 1] = {
-        chunks = {
-          { where == "above" and "↑ " or "↓ ", "RiftKey" },
-          { c.short .. "  ", "RiftHash" },
-          { c.subject, "RiftFile" },
-          { c.bookmarks and ("  " .. c.bookmarks) or "", "RiftTag" },
-          { "  " .. where, "RiftDim" },
-        },
-        commit = c,
-        above = where == "above",
-        preview_cmd = a:show_cmd(c.id),
-      }
-    end
-    for i = #above, 1, -1 do
-      add(above[i], "above")
-    end
-    for _, c in ipairs(below) do
-      add(c, "below")
-    end
-    if #items == 0 then
-      return util.notify("no other changes in this chain to move " .. f.path .. " to")
-    end
+    local revs = ("(trunk()..%s) | descendants(%s)"):format(head, head)
     vim.schedule(function()
-      require("rift.picker").select(items, { title = ("Move %s out of #%d into"):format(util.basename(f.path), st.number) }, function(item)
-        util.spawn(function()
-          local t = item.commit.id
-          -- The changes in between lose (or gain) these edits; if they touch the file too
-          -- they'll conflict, so say so first.
-          local between = item.above and ("(heads(%s)..%s) ~ %s"):format(from, t, t) or ("(%s..roots(%s)) ~ roots(%s)"):format(t, from, from)
-          local hit = util.lines(a:run({ "log", "--no-graph", "-r", between, "-T", 'change_id.shortest(8) ++ "\n"', "--", jj_fileset(f.path) }).stdout)
-          if #hit > 0 and not ops.confirm(("%s in between also %s %s, so this can leave %s conflicted (u undoes it). Move anyway?"):format(
-            #hit == 1 and hit[1] or (#hit .. " changes"), #hit == 1 and "touches" or "touch", f.path, #hit == 1 and "it" or "them"
-          )) then
-            return
-          end
-          local res = a:run({ "squash", "--from", from, "--into", t, "--use-destination-message", "--keep-emptied", "--", jj_fileset(f.path) }, true)
-          if res.code ~= 0 then
-            return util.warn("couldn't move " .. f.path .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^Error: ", ""))
-          end
-          util.notify(("moved %s into %s %s · u undoes it"):format(f.path, item.commit.short, item.commit.subject))
-          -- Every bookmark in the stack may have moved: push them so the PRs update.
-          local stack = ("(trunk()..(%s | descendants(%s))) & bookmarks()"):format(head, head)
-          local names = {}
-          for _, c in ipairs(changes(stack)) do
-            for name in (c.bookmarks or ""):gmatch("%S+") do
-              names[#names + 1] = (name:gsub("%*$", ""))
-            end
-          end
-          if #names > 0 and ops.confirm(("Push %s so the PRs on GitHub update?"):format(table.concat(names, ", "))) then
-            local args = { "git", "push" }
-            for _, n in ipairs(names) do
-              vim.list_extend(args, { "-b", "exact:" .. n })
-            end
-            require("rift.output").run(a, "push the stack: " .. table.concat(names, " "), args, { kind = "push" })
-          end
-          ops.refresh_all()
-        end)
-      end)
+      for _, l in ipairs(require("rift.log").all()) do
+        if l.adapter.root == a.root then
+          api.nvim_set_current_tabpage(l.tab)
+          l.revs, l.all = revs, false
+          return l:refresh()
+        end
+      end
+      require("rift.log").open({ adapter = a, revs = revs })
     end)
   end)
 end
@@ -1456,7 +1465,7 @@ M.actions = {
   submit = { "submit the review: comment, approve or request changes", submit },
   browse = { "open the PR on GitHub", browse },
   conversation = { "the PR's conversation: description, comments and reviews", function(v) conversation(v) end },
-  move = { "move this file to another PR in your chain (above or below)", move },
+  graph = { "the graph of this PR's whole stack (fetches someone else's branch first)", graph },
 }
 
 --- Run a PR action by name in the current view.
@@ -1539,6 +1548,15 @@ function M.header(b, v)
   if #st.pending > 0 then
     part("+ " .. #st.pending .. " pending", "RiftPRPending")
   end
+  local drafts, prefix = 0, ("%s:%d:reply:"):format(st.repo.slug, st.number)
+  for k in pairs(M.drafts) do
+    if k:sub(1, #prefix) == prefix then
+      drafts = drafts + 1
+    end
+  end
+  if drafts > 0 then
+    part(drafts .. " draft " .. (drafts == 1 and "reply" or "replies"), "RiftPRPending")
+  end
   local talk = #M.timeline(st) - 1
   if talk > 0 then
     part(talk .. " in conversation", "RiftDim")
@@ -1592,7 +1610,7 @@ end
 function M.help_spec()
   return {
     groups = {
-      { "Review", { "comment", "reply", "resolve", "next_thread", "prev_thread", "conversation", "submit", "browse", "move" } },
+      { "Review", { "comment", "reply", "resolve", "next_thread", "prev_thread", "conversation", "submit", "browse", "graph" } },
       { "Files", { "select", "next_file", "prev_file", "toggle_tree", "goto_file", "copy_path" } },
       { "Revisions", { "next_commit", "prev_commit", "back", "toggle_merge_base", "history" } },
       { "View", { "refresh", "focus_panel", "close", "help" } },

@@ -611,43 +611,60 @@ return {
     end,
   },
   {
-    "jj: m in a PR moves a file to another change in your chain, then offers to push",
+    "jj: 2 in a PR opens the graph of its whole stack",
     function()
       if vim.fn.executable("jj") == 0 then
         return
       end
       local dir, d = H.jj_repo(), gh_dir()
-      write_pr(d, dir) -- #7: main <- feature (f1, f2, f3)
+      write_pr(d, dir) -- #7: main <- feature, your own bookmark here
       local v = open_pr(dir, d)
-      H.goto_row(v, "new.lua")
-      local real_select, ops = vim.ui.select, require("rift.ops")
-      local real_confirm = ops.confirm
-      local offered, asked = {}, {}
-      ops.confirm = function(msg)
-        asked[#asked + 1] = msg
-        return false -- don't push in a test
-      end
-      vim.ui.select = function(items, opts, cb)
-        for _, it in ipairs(items) do
-          offered[#offered + 1] = opts.format_item(it)
-        end
-        for _, it in ipairs(items) do
-          if opts.format_item(it):find("above", 1, true) then
-            return cb(it)
-          end
-        end
-      end
-      local ok, err = pcall(function()
-        H.keys("m")
-        H.settle()
-      end)
-      vim.ui.select, ops.confirm = real_select, real_confirm
-      assert(ok, err)
-      H.contains(table.concat(offered, "\n"), "above")
-      -- f3 no longer adds src/new.lua; the change above it (@) does.
-      H.eq("", H.sh(dir, [[jj diff --name-only -r 'description(exact:"f3\n")' 2>/dev/null]]))
-      H.contains(H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"), "src/new.lua")
-      H.contains(table.concat(asked, "\n"), "Push feature")
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("2")
+      H.settle()
+      local l = require("rift.log").get()
+      H.ok(l, "the graph opened")
+      H.contains(l.revs, 'trunk()..bookmarks(exact:"feature")')
+      H.contains(l.revs, 'descendants(bookmarks(exact:"feature"))')
+      H.contains(table.concat(H.log_lines(l), "\n"), "f3")
+    end,
+  },
+  {
+    "pending comments and unfinished replies are kept: shown, counted, and back after a restart",
+    function()
+      local pr = require("rift.pr")
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 4, 0 })
+      H.keys("c")
+      write_and_send("Return a named constant here")
+      -- Start a reply on T1 (line 3), then close the box without posting.
+      api.nvim_set_current_win(v.wins.right)
+      api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
+      H.keys("r")
+      local c = pr.composer
+      assert(c, "no reply editor open")
+      vim.cmd("stopinsert")
+      api.nvim_buf_set_lines(c.buf, 0, -1, false, { "half a reply" })
+      api.nvim_set_current_win(c.win)
+      H.keys("q")
+      H.settle()
+      H.not_contains(calls(d), "/replies", "nothing posted")
+      H.contains(virt_text(api.nvim_win_get_buf(v.wins.right)), "draft reply")
+      H.contains(H.panel_lines(v), "+ 1 pending")
+      H.contains(H.panel_lines(v), "1 draft reply")
+      -- A restart: nothing in memory, the PR opened again.
+      vim.cmd("RiftClose")
+      pr.drafts = {}
+      v = open_pr(dir, d)
+      H.eq(1, #v.spec.pr.pending)
+      H.eq("Return a named constant here", v.spec.pr.pending[1].body)
+      H.contains(H.panel_lines(v), "1 draft reply")
+      open_file(v, "app.lua")
+      H.contains(virt_text(api.nvim_win_get_buf(v.wins.right)), "half a reply")
     end,
   },
   {

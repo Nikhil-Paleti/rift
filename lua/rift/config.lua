@@ -225,7 +225,7 @@ M.defaults = {
       ["S"] = "submit",
       ["C"] = "conversation",
       ["gx"] = "browse",
-      ["m"] = "move", -- jj: this file to another PR in your chain
+      ["2"] = "graph", -- the graph of this PR's whole stack
     },
     -- The diff windows of a PR: "<mode> <lhs>", x = visual. ]c and [c stay
     -- Vim's next / previous hunk.
