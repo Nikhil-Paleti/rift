@@ -243,7 +243,7 @@ local function footer(km)
 end
 
 --- Keys named in the window's footer, in order.
-M.footer = { { "comment", "comment" }, { "reply", "quote reply" }, { "browse", "GitHub" }, { "help", "keys" }, { "close", "close" } }
+M.footer = { { "comment", "comment" }, { "reply", "quote reply" }, { "state", "close/reopen" }, { "browse", "GitHub" }, { "help", "keys" }, { "close", "close" } }
 
 --- Show issue state `st` ({ git, repo, home, issue }) in a window over the editor.
 ---@param opts? { last?: boolean, row?: integer }
@@ -358,7 +358,38 @@ local function comment(r, quote)
   end
 end
 
+--- x: close the issue as completed or not planned, or reopen a closed one.
+--- The menu is the confirmation; Esc leaves the issue as it is.
+local function set_state(r)
+  local st = r.st
+  local x = st.issue
+  local choices = x.state == "closed" and { { label = "Reopen #" .. x.number } }
+    or {
+      { label = "Close #" .. x.number .. " as completed", reason = "completed" },
+      { label = "Close #" .. x.number .. " as not planned", reason = "not_planned" },
+    }
+  vim.ui.select(choices, {
+    prompt = ("#%d %s"):format(x.number, x.title),
+    format_item = function(c)
+      return c.label
+    end,
+  }, function(c)
+    if not c then
+      return
+    end
+    util.spawn(function()
+      local res, err = gh.set_issue_state(st.git.root, st.repo, x.number, c.reason)
+      if not res then
+        return util.warn("GitHub didn't change the issue: " .. err)
+      end
+      util.notify(c.reason and ("closed #%d as %s"):format(x.number, c.reason:gsub("_", " ")) or ("reopened #" .. x.number))
+      M.reload(st)
+    end)
+  end)
+end
+
 M.actions = {
+  state = { "close the issue (completed or not planned), or reopen it", set_state },
   comment = { "comment on the issue", function(r) comment(r) end },
   reply = { "reply, quoting the comment under the cursor", function(r) comment(r, M.entry(r)) end },
   next = { "next comment", function(r) step(r, 1) end },
@@ -385,7 +416,7 @@ M.actions = {
 function M.help_spec()
   return {
     groups = {
-      { "Issue", { "comment", "reply", "next", "prev", "refresh", "browse", "help", "close" } },
+      { "Issue", { "comment", "reply", "state", "next", "prev", "refresh", "browse", "help", "close" } },
     },
     scopes = { "issue" },
     describe = function(name)
