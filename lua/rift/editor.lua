@@ -186,6 +186,9 @@ function M.message(opts)
     if strip(body, cc) ~= "" and strip(body, cc) ~= strip(opts.initial, cc) then
       M.drafts[opts.draft_key] = body
       util.notify("draft kept: it comes back next time")
+    else
+      -- Emptied (or back to where it started): drop the old draft.
+      M.drafts[opts.draft_key] = nil
     end
     close(state)
   end, map)
