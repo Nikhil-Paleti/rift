@@ -1105,7 +1105,7 @@ M.actions = {
   abort = { "abort the edit", function(view) ops.abort(view.adapter) end },
   log = { "commit graph", function(view) require("rift.screen").go("log", view.adapter) end },
   branches = { "branches and remotes", function(view) require("rift.screen").go("branches", view.adapter) end },
-  shelf = { "stash (git) · op log (jj)", function(view) require("rift.screen").go("shelf", view.adapter) end },
+  shelf = { util.shelf_name, function(view) require("rift.screen").go("shelf", view.adapter) end },
   push = { "push menu (with fetch and pull)", function(view) require("rift.remote").push_menu(view.adapter) end },
   fetch = { "fetch and pull menu", function(view) require("rift.remote").fetch_menu(view.adapter) end },
   stash = { "stash your changes (git)", function(view) require("rift.shelf").stash(view.adapter) end },
@@ -1145,6 +1145,7 @@ function M.help(view)
   require("rift.help").open(nil, {
     groups = M.HELP_GROUPS,
     scopes = { "status", "conflict", "panel" },
+    adapter = view.adapter,
     describe = describe,
     extra = {
       { "v s", jj and "squash the selected lines into @-" or "stage the selected lines" },

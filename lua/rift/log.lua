@@ -57,7 +57,7 @@ M.actions = {
   resolve = { "resolve this commit's conflicts (jj: in a new change on top)", function(l) l:resolve() end },
   status = { "status view", function(l) require("rift.screen").go("status", l.adapter) end },
   branches = { "branches and remotes", function(l) require("rift.screen").go("branches", l.adapter) end },
-  shelf = { "stash (git) · op log (jj)", function(l) require("rift.screen").go("shelf", l.adapter) end },
+  shelf = { util.shelf_name, function(l) require("rift.screen").go("shelf", l.adapter) end },
   fetch = { "fetch and pull menu", function(l) require("rift.remote").fetch_menu(l.adapter) end },
   menu = { "all actions for this commit", function(l) l:menu() end },
   widen = { "this branch ⇄ all history", function(l) l:widen() end },
@@ -908,6 +908,7 @@ function Log:help()
   require("rift.help").open(nil, {
     groups = HELP_GROUPS,
     scopes = { "log" },
+    adapter = self.adapter,
     describe = describe,
     extra = { { "⏎ (right)", "open the file's diff from the commit pane" } },
   })

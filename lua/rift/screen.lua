@@ -39,7 +39,7 @@ function M.tabs(b, on, a)
     { "1", "status" },
     { "2", "log" },
     { "3", "branches" },
-    { "4", a and a.kind == "jj" and "op log" or "stash", key = "shelf" },
+    { "4", util.shelf_name(a), key = "shelf" },
   }
   local line = { { " " } }
   for _, it in ipairs(items) do
@@ -411,9 +411,11 @@ end
 
 function Screen:help()
   local actions = self.actions
+  local groups = self.help_groups
   require("rift.help").open(nil, {
-    groups = self.help_groups,
+    groups = type(groups) == "function" and groups(self.adapter) or groups,
     scopes = { self.kind },
+    adapter = self.adapter,
     describe = function(name)
       return actions[name] and actions[name][1] or name
     end,

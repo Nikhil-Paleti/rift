@@ -195,4 +195,9 @@ function M.warn(msg)
   M.notify(msg, vim.log.levels.WARN)
 end
 
+--- What view 4 holds for this repo: "stash" (git) or "op log" (jj).
+function M.shelf_name(a)
+  return a and a.kind == "jj" and "op log" or "stash"
+end
+
 return M
