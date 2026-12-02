@@ -313,6 +313,15 @@ function View:install_autocmds()
       end
     end,
   })
+  -- Changes made from another tab while this one was hidden.
+  api.nvim_create_autocmd("TabEnter", {
+    group = group,
+    callback = function()
+      if self.stale and api.nvim_get_current_tabpage() == self.tab and self:valid() then
+        self:refresh()
+      end
+    end,
+  })
   api.nvim_create_autocmd("TabClosed", {
     group = group,
     callback = function()
@@ -566,6 +575,7 @@ function View:load(spec, opts)
 end
 
 function View:refresh()
+  self.stale = false
   if self.mode == "status" then
     return require("rift.status").load(self, { keep = true })
   end

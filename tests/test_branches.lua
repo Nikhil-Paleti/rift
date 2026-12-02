@@ -845,13 +845,93 @@ local cases = {
     end,
   },
   {
+    "the output pane prints the exact command under each result, with how long it took",
+    function()
+      local dir = H.jj_repo()
+      H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature")
+      jj(dir, "git fetch")
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ feature")
+      H.keys("f")
+      H.settle()
+      local e = entries(dir)[#entries(dir)]
+      H.eq("jj git fetch -b exact:feature --remote exact:origin", e.cmd)
+      H.ok(e.secs and e.secs >= 0, "it timed the run")
+      local side = table.concat(H.side_lines(s), "\n")
+      H.contains(side, "$ jj git fetch -b exact:feature --remote exact:origin")
+      H.ok(side:find("✓ fetch feature@origin · [^\n]* · %d+%.%ds"), "the result line ends with the time:\n" .. side)
+      -- ⏎ on the command line opens the full output, headed by what really ran.
+      vim.api.nvim_set_current_win(s.swin)
+      for lnum, l in ipairs(H.side_lines(s)) do
+        if l:find("$ jj git fetch", 1, true) then
+          vim.api.nvim_win_set_cursor(s.swin, { lnum, 0 })
+        end
+      end
+      H.keys("<CR>")
+      local float = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      H.ok(float[1]:find("GIT_CONFIG_VALUE_%d=%-%-no%-tags"), float[1])
+      H.contains(float[1], "jj --no-pager --color=never -R " .. dir .. " git fetch -b exact:feature --remote exact:origin")
+      H.ok(float[2]:match("^took %d"), "the float says how long it took: " .. float[2])
+      -- Words with spaces or quotes come out quoted, ready to paste.
+      local out = require("rift.output")
+      H.eq([[git commit -m 'it'\''s done' --all '']], out.shell_join({ "git", "commit", "-m", "it's done", "--all", "" }))
+      H.eq("0.4s", out.elapsed({ started = 0, secs = 0.4 }))
+      H.eq("2m 05s", out.elapsed({ started = 0, secs = 125 }))
+    end,
+  },
+  {
+    "jj and git: f fetches the branch without listing the remote's tags",
+    function()
+      for _, kind in ipairs({ "jj", "git" }) do
+        local dir = kind == "jj" and H.jj_repo() or H.git_repo()
+        local bare = H.bare_remote(dir, kind == "jj")
+        H.sh(dir, "git push -q origin main feature")
+        if kind == "jj" then
+          jj(dir, "git fetch")
+        else
+          H.sh(dir, "git fetch -q origin")
+        end
+        -- The remote gains a commit on feature and a tag on it.
+        local other = H.tmpdir("other")
+        H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m more"
+          .. " && git tag v9 && git push -q origin feature v9")
+        local s = H.screen(dir)
+        H.screen_goto(s, "⎇ feature")
+        H.keys("f")
+        H.settle()
+        local e = entries(dir)[#entries(dir)]
+        H.ok(e and e.ok, kind .. ": the fetch ran")
+        H.eq(H.sh(bare, "git rev-parse feature"), H.sh(dir, "git rev-parse refs/remotes/origin/feature"))
+        H.eq("", H.sh(dir, "git tag -l v9"), kind .. ": the tag stayed on the remote")
+        pcall(H.reset)
+      end
+      -- Settings the user already passes in the environment stay first.
+      vim.env.GIT_CONFIG_COUNT = "1"
+      local env = require("rift.remote").fetch_env("up")
+      vim.env.GIT_CONFIG_COUNT = nil
+      H.eq("4", env.GIT_CONFIG_COUNT)
+      H.eq("remote.up.tagOpt", env.GIT_CONFIG_KEY_1)
+      H.eq("--no-tags", env.GIT_CONFIG_VALUE_1)
+      H.eq(nil, env.GIT_CONFIG_KEY_0)
+    end,
+  },
+  {
     "jj: <CR> starts a change on a bookmark, n makes one at @, D deletes",
     function()
       local dir = H.jj_repo()
       local s = H.screen(dir)
       H.screen_goto(s, "⎇ main")
       H.keys("<CR>")
+      H.settle()
       H.eq(jj(dir, "log --no-graph -r main -T commit_id"), jj(dir, "log --no-graph -r @- -T commit_id"))
+      -- The output pane logs it, with the new change's id; so does the note.
+      local id = jj(dir, "log --no-graph -r @ -T 'change_id.shortest(8)'")
+      local e = entries(dir)[#entries(dir)]
+      H.eq("new change on main", e.label)
+      H.eq("@ is now " .. id, e.note)
+      H.contains(H.side_lines(s), "✓ new change on main · @ is now " .. id)
+      H.contains(H.notes, "@ is now " .. id .. ", a new change on top of main")
       -- @ is empty now, so the bookmark goes on @-.
       local asked = H.input("topic", function()
         H.keys("n")

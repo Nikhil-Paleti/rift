@@ -56,8 +56,13 @@ function M.go(name, a)
   if name == "status" then
     for _, v in ipairs(require("rift.view").all()) do
       if v.adapter.root == root and v.mode == "status" then
+        local entering = api.nvim_get_current_tabpage() ~= v.tab
+        local stale = v.stale
         api.nvim_set_current_tabpage(v.tab)
-        require("rift.status").load(v)
+        -- A stale view reloaded as the tab was entered; don't load it twice.
+        if not (entering and stale) then
+          require("rift.status").load(v)
+        end
         return v
       end
     end
