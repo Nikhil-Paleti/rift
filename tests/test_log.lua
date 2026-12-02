@@ -61,7 +61,10 @@ local cases = {
       local lines = H.log_lines(l)
       H.contains(lines, "range HEAD~1..HEAD")
       H.contains(lines, "f3")
-      H.not_contains(lines, "f2")
+      -- f2 as a word: a short hash can hold "f2" too.
+      for _, line in ipairs(type(lines) == "table" and lines or vim.split(lines, "\n")) do
+        H.ok(not (" " .. line .. " "):find(" f2 ", 1, true), "f2 is outside the range: " .. line)
+      end
       vim.api.nvim_set_current_win(l.win)
       H.keys("W")
       H.contains(H.log_lines(l), "since origin/main")
