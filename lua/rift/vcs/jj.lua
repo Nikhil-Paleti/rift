@@ -54,21 +54,33 @@ local function ids(out)
 end
 
 ---@return string? id, string? err
-function Jj:resolve(rev)
+--- The commit id `rev` names. With opts.moves the third result says whether a
+--- snapshot (which rewrites @ and what's above it) changes the answer: "wc" when it
+--- is @ itself, true when it's above @. That lets the caller resolve while a
+--- snapshot is still running.
+---@return string? id, string? err, (boolean|string)? moves
+function Jj:resolve(rev, opts)
   if rev == "HEAD" then
     rev = "@-" -- what `A..` defaults to; git's HEAD is jj's @-
   end
-  local res = self:run({ "log", "--no-graph", "-r", rev, "-T", 'commit_id ++ "\\n"' })
+  local template = opts and opts.moves
+      and 'commit_id ++ if(current_working_copy, "@", if(self.contained_in("@::"), "!", "")) ++ "\\n"'
+    or 'commit_id ++ "\\n"'
+  local res = self:run({ "log", "--no-graph", "-r", rev, "-T", template })
   if res.code ~= 0 then
     return nil, util.first_line(res.stderr):gsub("^Error: ", "")
   end
-  local list = ids(res.stdout)
+  local list, moves = {}, false
+  for id, flag in res.stdout:gmatch("(%x+)([@!]?)") do
+    list[#list + 1] = id
+    moves = moves or (flag == "@" and "wc") or flag == "!"
+  end
   if #list == 0 then
     return nil, ("'%s' doesn't match any revision"):format(rev)
   elseif #list > 1 then
     return nil, ("'%s' matches %d revisions, pick one"):format(rev, #list)
   end
-  return list[1]
+  return list[1], nil, moves
 end
 
 function Jj:head()
@@ -227,14 +239,57 @@ function Jj:above(limit)
   return out
 end
 
---- Where @ forked from trunk: (fork point id, trunk revset).
+-- Trunk as one revset: trunk() when it's set (it's root() in a repo without a remote),
+-- else a local main / master / trunk bookmark. Folding the fallbacks into one revset
+-- saves jj calls, and each jj call is slow in a repo with many remote bookmarks.
+local TRUNK = "coalesce(present(trunk()) ~ root(), bookmarks(exact:'main'), bookmarks(exact:'master'), bookmarks(exact:'trunk'))"
+local TRUNK_FN = "present(trunk()) ~ root()"
+Jj.TRUNK = TRUNK
+
+--- The fork point of `wc` (an id, or "@") with trunk, as a revset.
+local function fork_point(wc)
+  return ("fork_point((%s) | %s)"):format(TRUNK, wc)
+end
+
+--- How rift names trunk: "trunk()" when it's set, else the local bookmark it fell back to.
+local function trunk_name(is_fn, bookmarks)
+  if is_fn then
+    return "trunk()"
+  end
+  for _, name in ipairs({ "main", "master", "trunk" }) do
+    if (" " .. bookmarks .. " "):find(" " .. name .. " ", 1, true) then
+      return name
+    end
+  end
+end
+
+--- Where @ forked from trunk: (fork point id, trunk name), in one jj call.
 function Jj:branch_base()
-  local trunk = self:trunk()
-  if not trunk then
+  local T = table.concat({
+    "commit_id",
+    ('if(self.contained_in("%s"), "1", "")'):format(TRUNK_FN),
+    'local_bookmarks.map(|b| b.name()).join(" ")',
+    ('if(self.contained_in("%s"), "1", "")'):format(TRUNK),
+    ('if(self.contained_in("%s"), "1", "")'):format(fork_point(self.wc)),
+  }, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
+  local res = self:run({ "log", "--no-graph", "-r", ("(%s) | %s"):format(TRUNK, fork_point(self.wc)), "-T", T })
+  if res.code ~= 0 then
     return nil
   end
-  local id = self:resolve(("fork_point(%s | %s)"):format(trunk, self.wc))
-  return id, trunk
+  local base, name
+  for _, line in ipairs(util.lines(res.stdout)) do
+    local f = vim.split(line, SEP, { plain = true })
+    if f[4] == "1" then
+      name = name or trunk_name(f[2] == "1", f[3] or "")
+    end
+    if f[5] == "1" then
+      base = f[1]
+    end
+  end
+  if not (base and name) then
+    return nil
+  end
+  return base, name
 end
 
 --- The log the pickers and steppers use. Scoped to trunk()..@ by default.
@@ -253,7 +308,7 @@ end
 
 -- Graph ----------------------------------------------------------------------
 
-local GRAPH_T = '"\\x1f" ++ ' .. table.concat({
+local GRAPH_FIELDS = {
   "commit_id",
   "change_id.shortest(8)",
   'if(description, description.first_line(), "")',
@@ -268,44 +323,16 @@ local GRAPH_T = '"\\x1f" ++ ' .. table.concat({
   'if(immutable, "1", "")',
   'if(conflict, "1", "")',
   'if(divergent, "1", "")',
-}, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
+}
 
---- The commit graph drawn by jj, as rows of { graph, commit? }. Scoped to the
---- fork point with trunk and everything of yours above it.
----@param opts? { all?: boolean, revs?: string }
----@return table[] rows, table info
-function Jj:graph(opts)
-  opts = opts or {}
-  local revset, info, limit = nil, nil, config.options.log_limit
-  if opts.revs then
-    revset, info = opts.revs, { revs = opts.revs }
-  elseif not opts.all and config.options.scope == "branch" then
-    local base, trunk = self:branch_base()
-    if base then
-      revset = ("%s::%s | ((%s:: & mutable()) ~ ::(%s))"):format(base, self.wc, base, trunk)
-      info = { base = base, trunk = trunk }
-    else
-      revset, info, limit = "::" .. self.wc, { fallback = true }, config.options.scope_fallback
-    end
-  else
-    revset, info = "::" .. self.wc, { all = true }
-  end
-  local res = self:run({
-    "log",
-    "-r",
-    revset,
-    "-n",
-    tostring(limit),
-    "--config",
-    "ui.graph.style=curved",
-    "-T",
-    GRAPH_T,
-  })
-  if res.code ~= 0 then
-    return {}, vim.tbl_extend("force", info, { error = util.first_line(res.stderr):gsub("^Error: ", "") })
-  end
+local function graph_template(extra)
+  local fields = vim.list_extend(vim.list_extend({}, GRAPH_FIELDS), extra or {})
+  return '"\\x1f" ++ ' .. table.concat(fields, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
+end
+
+local function parse_graph(out)
   local rows = {}
-  for _, line in ipairs(util.lines(res.stdout)) do
+  for _, line in ipairs(util.lines(out)) do
     local graph, rest = line:match("^(.-)\31(.*)$")
     if graph then
       local f = vim.split(rest, SEP, { plain = true })
@@ -330,13 +357,109 @@ function Jj:graph(opts)
         immutable = f[12] == "1",
         conflict = f[13] == "1",
         divergent = f[14] == "1",
+        is_base = f[15] == "1",
       }
       c.head = c.wc
-      c.base = info.base ~= nil and c.id == info.base
       c.merge = #c.parents > 1
       rows[#rows + 1] = { graph = (graph:gsub("%s+$", "")), commit = c }
     else
       rows[#rows + 1] = { graph = (line:gsub("%s+$", "")) }
+    end
+  end
+  return rows
+end
+
+--- The commit graph drawn by jj, as rows of { graph, commit? }. Scoped to the
+--- fork point with trunk and everything of yours above it. With opts.snapshot it
+--- snapshots the working copy in the same call (and learns @ from it): one jj call
+--- instead of a snapshot, a trunk lookup and a fork point lookup before the graph.
+---@param opts? { all?: boolean, revs?: string, snapshot?: boolean }
+---@return table[] rows, table info
+function Jj:graph(opts)
+  opts = opts or {}
+  local wc = opts.snapshot and "@" or self.wc
+  local revset, info, limit, extra = nil, nil, config.options.log_limit, nil
+  local base_rev
+  if opts.revs then
+    revset, info = opts.revs, { revs = opts.revs }
+  elseif not opts.all and config.options.scope == "branch" then
+    base_rev = fork_point(wc)
+    revset = ("%s::%s | ((%s:: & mutable()) ~ ::(%s))"):format(base_rev, wc, base_rev, TRUNK)
+    extra = { ('if(self.contained_in("%s"), "1", "")'):format(base_rev) }
+  else
+    revset, info = "::" .. wc, { all = true }
+  end
+  local function run(rs, n, ex, snapshot)
+    return self:run({
+      "log",
+      "-r",
+      rs,
+      "-n",
+      tostring(n),
+      "--config",
+      "ui.graph.style=curved",
+      "-T",
+      graph_template(ex),
+    }, snapshot)
+  end
+  local res
+  if base_rev then
+    -- The trunk name (for labels) comes from a second call, run alongside.
+    local r = util.all({
+      function()
+        return run(revset, limit, extra, opts.snapshot)
+      end,
+      function()
+        return self:trunk() or false
+      end,
+    })
+    res = r[1]
+    if res.code == 0 and r[2] then
+      info = { trunk = r[2] }
+    elseif res.code == 0 then
+      -- No trunk: fall back to the whole history (the snapshot is done by now).
+      revset, info, limit = "::" .. wc, { fallback = true }, config.options.scope_fallback
+      base_rev = nil
+      res = run(revset, limit, nil, false)
+    else
+      info = {}
+    end
+  else
+    res = run(revset, limit, nil, opts.snapshot)
+  end
+  if res.code ~= 0 then
+    return {}, vim.tbl_extend("force", info, { error = util.first_line(res.stderr):gsub("^Error: ", "") })
+  end
+  local rows = parse_graph(res.stdout)
+  for _, row in ipairs(rows) do
+    local c = row.commit
+    if c and c.wc and opts.snapshot then
+      self.wc = c.id
+    end
+    if c and c.is_base and base_rev then
+      info.base = info.base or c.id
+    end
+  end
+  if opts.snapshot and wc == "@" and not opts.revs then
+    -- @ is always in these revsets; if jj still didn't print it, ask.
+    local found = false
+    for _, row in ipairs(rows) do
+      found = found or (row.commit and row.commit.wc)
+    end
+    if not found then
+      local id = self:resolve("@")
+      self.wc = id or self.wc
+    end
+  end
+  if base_rev and not info.base then
+    -- The fork point fell past the row limit: look it up.
+    info.base = self:resolve(fork_point(self.wc))
+  end
+  for _, row in ipairs(rows) do
+    local c = row.commit
+    if c then
+      c.base = info.base ~= nil and c.id == info.base
+      c.is_base = nil
     end
   end
   return rows, info
@@ -392,17 +515,17 @@ function Jj:upstream()
 end
 
 function Jj:trunk()
-  local id = self:resolve("trunk()")
-  if id and id ~= ROOT_ID then
-    return "trunk()"
+  local T = ('if(self.contained_in("%s"), "1", "") ++ "\\x1f" ++ local_bookmarks.map(|b| b.name()).join(" ") ++ "\\n"'):format(TRUNK_FN)
+  local res = self:run({ "log", "--no-graph", "-r", TRUNK, "-T", T })
+  if res.code ~= 0 then
+    return nil
   end
-  -- No remote yet: fall back to a local main/master/trunk bookmark.
-  for _, name in ipairs({ "main", "master", "trunk" }) do
-    local bid = self:resolve(("bookmarks(exact:%q)"):format(name))
-    if bid then
-      return name
-    end
+  local line = util.lines(res.stdout)[1]
+  if not line then
+    return nil
   end
+  local is_fn, bookmarks = unpack(vim.split(line, SEP, { plain = true }))
+  return trunk_name(is_fn == "1", bookmarks or "")
 end
 
 function Jj:current_name()
@@ -412,41 +535,78 @@ end
 ---@param opts? { all?: boolean }
 function Jj:history(path, opts)
   opts = opts or {}
-  local info, revs = { all = true }, "::" .. self.wc
-  if not opts.all and config.options.scope == "branch" then
-    local base, trunk = self:branch_base()
-    if base then
-      info, revs = { base = base, trunk = trunk }, base .. ".." .. self.wc
-    end
+  -- With opts.snapshot the log call snapshots the working copy itself, and the fork
+  -- point is part of its revset: one jj call instead of three.
+  local wc = opts.snapshot and "@" or self.wc
+  local info, revs = { all = true }, "::" .. wc
+  local scoped = not opts.all and config.options.scope == "branch"
+  if scoped then
+    info, revs = { base = true }, ("%s..%s"):format(fork_point(wc), wc)
   end
-  local res = self:run({
-    "log",
-    "--no-graph",
-    "-r",
-    ("(%s) & files(%s)"):format(revs, fileset(path)),
-    "-n",
-    tostring(config.options.history_limit),
-    "-T",
-    -- One extra field: this file's summary line in each commit (status, renames).
-    LOG_T:gsub(' %+%+ "\\x1e"$', "") .. (' ++ "\\x1f" ++ self.diff(%s).summary() ++ "\\x1e"'):format(vim.json.encode(fileset(path))),
-  })
+  local template = LOG_T:gsub(' %+%+ "\\x1e"$', "")
+    -- This file's summary line in each commit (status, renames), and the parents.
+    .. (' ++ "\\x1f" ++ self.diff(%s).summary()'):format(vim.json.encode(fileset(path)))
+    .. ' ++ "\\x1f" ++ parents.map(|c| c.commit_id()).join(" ") ++ "\\x1e"'
+  local function run(rs, snapshot)
+    return self:run({
+      "log",
+      "--no-graph",
+      "-r",
+      -- @ always comes along (to learn its id after the snapshot); it's dropped
+      -- below when it doesn't touch the file.
+      ("((%s) & files(%s)) | %s"):format(rs, fileset(path), wc),
+      "-n",
+      tostring(config.options.history_limit),
+      "-T",
+      template,
+    }, snapshot)
+  end
+  local res
+  if scoped then
+    local r = util.all({
+      function()
+        return run(revs, opts.snapshot)
+      end,
+      function()
+        return self:trunk() or false
+      end,
+    })
+    res = r[1]
+    if r[2] then
+      info.trunk = r[2]
+    else
+      -- No trunk: the whole history of @ (the snapshot is done by now).
+      info = { all = true }
+      res = run("::" .. wc, false)
+    end
+  else
+    res = run(revs, opts.snapshot)
+  end
   local out = {}
-  if res.code == 0 then
+  if res and res.code == 0 then
     local extra = {}
     for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
       local f = vim.split(rec:gsub("^\n+", ""), SEP, { plain = true })
       if f[1] and f[1] ~= "" then
-        extra[f[1]] = parse_summary(f[10] or "")[1]
+        extra[f[1]] = { summary = parse_summary(f[10] or "")[1], parent = ids(f[11] or "")[1] or ROOT_ID }
+        if f[6] == "1" then
+          self.wc = f[1]
+        end
       end
     end
     for _, c in ipairs(parse_log(res.stdout)) do
-      local e = extra[c.id]
-      if e then
-        c.status, c.old_path = e.status, e.old_path
+      local e = extra[c.id] or {}
+      if c.wc and not e.summary then
+        goto continue -- @ came along but doesn't touch the file
       end
+      if e.summary then
+        c.status, c.old_path = e.summary.status, e.summary.old_path
+      end
+      c.parent = e.parent
       c.path = path
       c.worktree = c.id == self.wc
       out[#out + 1] = c
+      ::continue::
     end
   end
   return out, info

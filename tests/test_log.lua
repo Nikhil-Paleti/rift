@@ -9,6 +9,44 @@ local function jj(dir, cmd)
   return H.sh(dir, "jj --no-pager --color=never " .. cmd .. " 2>/dev/null")
 end
 
+-- The jj commands run while fn runs (global flags dropped). A command that may
+-- snapshot the working copy (no --ignore-working-copy) starts with "snap ".
+local function jj_calls(fn)
+  local calls, real = {}, vim.system
+  vim.system = function(cmd, ...)
+    if cmd[1] == "jj" then
+      local args, skip, snap = {}, false, true
+      for i = 2, #cmd do
+        local x = cmd[i]
+        if x == "-R" then
+          skip = true
+        elseif skip then
+          skip = false
+        elseif x == "--ignore-working-copy" then
+          snap = false
+        elseif x ~= "--no-pager" and not x:match("^%-%-color=") then
+          args[#args + 1] = x
+        end
+      end
+      calls[#calls + 1] = (snap and "snap " or "") .. table.concat(args, " ")
+    end
+    return real(cmd, ...)
+  end
+  local ok, err = pcall(function()
+    fn()
+    H.settle()
+  end)
+  vim.system = real
+  assert(ok, err)
+  return calls
+end
+
+local function matching(calls, pat)
+  return vim.tbl_filter(function(c)
+    return c:match(pat) ~= nil
+  end, calls)
+end
+
 local cases = {
   {
     "git: the graph starts at the merge base and lands on HEAD",
@@ -267,6 +305,37 @@ if vim.fn.executable("jj") == 1 then
         H.not_contains(lines, "main-2")
         H.ok(l:commit_at().wc, "cursor on @")
         H.contains(H.preview_lines(l), "M src/util.lua")
+      end,
+    },
+    {
+      "jj: the graph snapshots, finds the fork point and draws in one jj call",
+      function()
+        local dir = H.jj_repo()
+        H.open_log(dir)
+        H.write(dir, "src/util.lua", "return { a = 3 }\n")
+        local calls = jj_calls(function()
+          require("rift.log").get():refresh()
+        end)
+        local snaps = matching(calls, "^snap ")
+        H.eq(1, #snaps, table.concat(calls, "\n"))
+        H.ok(snaps[1]:match("ui%.graph%.style"), "the graph call is the one that snapshots: " .. snaps[1])
+        H.eq(1, #matching(calls, "fork_point"), table.concat(calls, "\n"))
+        local l = require("rift.log").get()
+        H.contains(H.log_lines(l), "init  merge base")
+        H.ok(l:commit_at().wc, "cursor on @")
+        H.contains(H.preview_lines(l), "M src/util.lua")
+      end,
+    },
+    {
+      "jj: with no trunk the graph falls back to all of @'s history",
+      function()
+        local dir = H.jj_repo()
+        jj(dir, "bookmark delete main")
+        local l = H.open_log(dir)
+        local lines = H.log_lines(l)
+        H.contains(lines, "init")
+        H.not_contains(lines, "merge base")
+        H.ok(l:commit_at().wc, "cursor on @")
       end,
     },
     {
