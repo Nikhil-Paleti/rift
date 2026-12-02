@@ -211,7 +211,10 @@ end
 --- The changes built on top of @ (its descendants), nearest first: where m can move
 --- work up a chain of stacked changes.
 function Jj:above(limit)
-  local res = self:run({ "log", "--no-graph", "-r", "descendants(@) ~ @ ~ immutable()", "-n", tostring(limit or config.options.log_limit), "-T", LOG_T })
+  -- Limit by depth, not with -n: jj lists newest first, so -n would keep the far end of
+  -- the chain and drop the changes nearest to @.
+  local depth = limit or config.options.log_limit
+  local res = self:run({ "log", "--no-graph", "-r", ("descendants(@, %d) ~ @ ~ immutable()"):format(depth + 1), "-T", LOG_T })
   if res.code ~= 0 then
     return {}
   end
