@@ -215,7 +215,7 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `s` | squash it into its parent, keeping the parent's message |
 | `x` | drop (git) or abandon (jj) it, after asking |
 | `r` | rebase it and what's above it onto a branch you pick |
-| `c` | cherry-pick it: git onto `HEAD`, jj under `@` with `jj duplicate`. Conflicts stop like a rebase (`C` finishes, `A` aborts); `u` undoes it |
+| `c` | cherry-pick it: git onto `HEAD`, jj under `@` with `jj duplicate`. Select lines first (`V`) to pick several, oldest first. Conflicts stop like a rebase (`C` finishes, `A` aborts); `u` undoes the whole pick |
 | `b` | git: new branch here · jj: set a bookmark here |
 | `S` | jj: split it (makes it `@` and opens the status view) |
 | `P` | the reorder plan for the whole branch, starting on this commit |
