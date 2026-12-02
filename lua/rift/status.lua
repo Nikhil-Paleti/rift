@@ -1074,23 +1074,23 @@ end
 local JJ_NO_INDEX = "jj has no staging area: s squashes into @-, S splits into a new change"
 
 M.actions = {
-  stage = { "stage (git) · squash into @- (jj)", by_vcs(git_stage, jj_squash) },
-  unstage = { "unstage (git) · undo the last operation (jj)", by_vcs(git_unstage, function(view) ops.undo(view.adapter) end) },
+  stage = { util.by_kind("stage", "squash into @-"), by_vcs(git_stage, jj_squash) },
+  unstage = { util.by_kind("unstage", "undo the last operation"), by_vcs(git_unstage, function(view) ops.undo(view.adapter) end) },
   discard = { "discard changes", by_vcs(git_discard, jj_discard) },
-  stage_all = { "stage everything (git) · split into a new change (jj)", by_vcs(git_stage_all, jj_split) },
-  unstage_all = { "unstage everything (git)", by_vcs(git_unstage_all, nil, JJ_NO_INDEX) },
-  split = { "split into a new change (jj)", by_vcs(nil, jj_split, "git stages instead: s stages the selection, c commits it") },
-  move = { "move into another change (jj)", by_vcs(nil, jj_move, "m moves changes between jj changes") },
+  stage_all = { util.by_kind("stage everything", "split into a new change"), by_vcs(git_stage_all, jj_split) },
+  unstage_all = { util.by_kind("unstage everything", nil), by_vcs(git_unstage_all, nil, JJ_NO_INDEX) },
+  split = { util.by_kind(nil, "split into a new change"), by_vcs(nil, jj_split, "git stages instead: s stages the selection, c commits it") },
+  move = { util.by_kind(nil, "move into another change"), by_vcs(nil, jj_move, "m moves changes between jj changes") },
   commit = { "commit", function(view) require("rift.editor").open(view, "commit") end },
-  amend = { "amend the last commit (git)", by_vcs(function(view) require("rift.editor").open(view, "amend") end, nil, "jj: d describes @, s squashes into @-") },
+  amend = { util.by_kind("amend the last commit", nil), by_vcs(function(view) require("rift.editor").open(view, "amend") end, nil, "jj: d describes @, s squashes into @-") },
   describe = {
-    "describe @ (jj) · reword HEAD (git)",
+    util.by_kind("reword HEAD", "describe @"),
     function(view)
       require("rift.editor").open(view, view.adapter.kind == "jj" and "describe" or "reword")
     end,
   },
   new = {
-    "new change on top of @ (jj)",
+    util.by_kind(nil, "new change on top of @"),
     by_vcs(nil, function(view)
       util.spawn(function()
         local res = view.adapter:run({ "new" }, true)
@@ -1108,7 +1108,7 @@ M.actions = {
   shelf = { util.shelf_name, function(view) require("rift.screen").go("shelf", view.adapter) end },
   push = { "push menu (with fetch and pull)", function(view) require("rift.remote").push_menu(view.adapter) end },
   fetch = { "fetch and pull menu", function(view) require("rift.remote").fetch_menu(view.adapter) end },
-  stash = { "stash your changes (git)", function(view) require("rift.shelf").stash(view.adapter) end },
+  stash = { util.by_kind("stash your changes", nil), function(view) require("rift.shelf").stash(view.adapter) end },
   status = { "status", function(view) M.load(view) end },
 }
 
@@ -1117,7 +1117,7 @@ for name, def in pairs(require("rift.conflict").actions) do
   M.actions[name] = def
 end
 M.actions.mark_resolved = {
-  "mark the conflicted file resolved (git add · jj: check it)",
+  util.by_kind("mark the conflicted file resolved (git add)", "mark the conflicted file resolved (save and check it)"),
   function(view)
     local f = selected_file(view)
     if not (f and f.section == "conflicts") then

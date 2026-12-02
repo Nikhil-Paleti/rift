@@ -1,6 +1,38 @@
 local H = require("tests.helpers")
 local api = vim.api
 
+--- The text of every view's ? popup in `dir` (status, log, branches, stash / op log).
+local function all_help(dir)
+  local out = {}
+  local function grab(name)
+    H.keys("?")
+    out[name] = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    H.keys("q")
+  end
+  local v = H.status(dir)
+  api.nvim_set_current_win(v.wins.panel)
+  grab("status")
+  local l = H.open_log(dir)
+  api.nvim_set_current_win(l.win)
+  grab("log")
+  local s = H.screen(dir, "branches")
+  api.nvim_set_current_win(s.win)
+  grab("branches")
+  s = H.screen(dir, "shelf")
+  api.nvim_set_current_win(s.win)
+  grab("shelf")
+  return out
+end
+
+--- No popup names the other VCS's half of a key.
+local function one_repo_only(help)
+  for name, text in pairs(help) do
+    for _, mixed in ipairs({ "(git)", "(jj)", "git:", "jj:" }) do
+      H.not_contains(text, mixed, name .. " popup")
+    end
+  end
+end
+
 local function right_name(v)
   return api.nvim_buf_get_name(api.nvim_win_get_buf(v.wins.right))
 end
@@ -314,6 +346,23 @@ return {
       H.ok(api.nvim_win_is_valid(panel), "panel window still open")
       H.eq(panel, api.nvim_get_current_win(), "cursor stays in the panel")
       H.contains(H.notes, "no file open, so the panel stays")
+    end,
+  },
+  {
+    "git: every ? popup shows only git's keys",
+    function()
+      local help = all_help(H.git_repo())
+      one_repo_only(help)
+      H.contains(help.status, "amend the last commit")
+      H.contains(help.status, "unstage everything")
+      H.not_contains(help.status, "squash into @-")
+      H.not_contains(help.status, "new change on top")
+      H.contains(help.log, "reword this commit")
+      H.not_contains(help.log, "new change on top")
+      H.not_contains(help.log, "split this change")
+      H.contains(help.branches, "new branch from this one")
+      H.not_contains(help.branches, "bookmark")
+      H.not_contains(help.shelf, "op log")
     end,
   },
 }

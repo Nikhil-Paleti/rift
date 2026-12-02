@@ -551,7 +551,7 @@ M.actions = {
   none = { "take neither", on(function(v) take(v, "none") end) },
   next_conflict = { "next conflict (then the next file)", function(v) M.step(v, 1) end },
   prev_conflict = { "previous conflict", function(v) M.step(v, -1) end },
-  mark_resolved = { "mark the file resolved (git add · jj: save)", function(v) M.mark_resolved(v) end },
+  mark_resolved = { util.by_kind("mark the file resolved (git add)", "mark the file resolved (save)"), function(v) M.mark_resolved(v) end },
 }
 
 return M
