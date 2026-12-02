@@ -29,8 +29,9 @@ local function store_file(slug, number)
   return ("%s/%s-%d.json"):format(dir, (slug:gsub("[/:]", "_")), number)
 end
 
---- Save PR `number`'s drafts (and its pending comments, when given) to disk.
-function M.save_review(slug, number, pending)
+--- Save PR `number`'s drafts (and its pending comments, when given, with the head
+--- commit their lines are on) to disk.
+function M.save_review(slug, number, pending, head)
   local file = store_file(slug, number)
   local data = {}
   local ok, old = pcall(function()
@@ -41,6 +42,7 @@ function M.save_review(slug, number, pending)
   end
   if pending then
     data.pending = pending
+    data.head = head
   end
   data.drafts = {}
   local prefix = ("%s:%d:"):format(slug, number)
@@ -65,8 +67,18 @@ local function load_review(st)
   if not (ok and type(data) == "table") then
     return
   end
-  if type(data.pending) == "table" and #st.pending == 0 then
+  if type(data.pending) == "table" and #data.pending > 0 and #st.pending == 0 then
     st.pending = data.pending
+    -- Their lines are on the commit they were written on. If the PR has moved on,
+    -- stay on that commit (as R does) so they're shown and sent where they belong.
+    if type(data.head) == "string" and data.head ~= st.head then
+      if st.git:run({ "cat-file", "-e", data.head .. "^{commit}" }).code == 0 then
+        st.head = data.head
+        util.warn(("PR #%d has new commits since you wrote your %d pending comments: this shows the commit you wrote them on. Submit or drop them, then R to see the new commits"):format(st.number, #st.pending))
+      else
+        util.warn(("PR #%d has new commits since you wrote your %d pending comments, and that commit is gone: check their lines before you submit"):format(st.number, #st.pending))
+      end
+    end
   end
   for k, text in pairs(type(data.drafts) == "table" and data.drafts or {}) do
     M.drafts[k] = M.drafts[k] or text
@@ -940,7 +952,7 @@ local function comment(v, sel)
           body = text,
         }
       end
-      M.save_review(st.repo.slug, st.number, st.pending)
+      M.save_review(st.repo.slug, st.number, st.pending, st.head)
       M.redecorate(v)
       return true
     end,
