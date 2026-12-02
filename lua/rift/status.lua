@@ -228,6 +228,11 @@ local function load_jj(a)
   return info
 end
 
+--- Marks (t in the panel): files s / S / m / x act on, by section and path.
+local function mark_key(f)
+  return f.section .. "\0" .. f.path
+end
+
 --- (Re)load the status. opts: { keep?: boolean } keeps the selected file.
 function M.load(view, opts)
   opts = opts or {}
@@ -282,6 +287,13 @@ function M.load(view, opts)
       end
     end
     view.files = files
+    if view.marks then
+      local live = {}
+      for _, f in ipairs(files) do
+        live[mark_key(f)] = view.marks[mark_key(f)]
+      end
+      view.marks = live
+    end
     M.compute_order(view)
     local target
     if keep then
@@ -330,10 +342,22 @@ local function tabs(b, on, a)
 end
 M.tabs = tabs
 
+--- The marked files, in panel order.
+function M.marked(view)
+  local out = {}
+  for _, f in ipairs(view.files or {}) do
+    if view.marks and view.marks[mark_key(f)] then
+      out[#out + 1] = f
+    end
+  end
+  return out
+end
+
 local function file_row(view, idx)
   local f = view.files[idx]
   local current = view.current == idx
-  local chunks = { current and { "▎", "RiftAccent" } or { " " }, { " " } }
+  local marked = view.marks and view.marks[mark_key(f)]
+  local chunks = { current and { "▎", "RiftAccent" } or { " " }, marked and { "●", "RiftAccent" } or { " " } }
   chunks[#chunks + 1] = { f.status, panel.STATUS_HL[f.status] or "RiftStatusM" }
   chunks[#chunks + 1] = { " " }
   local icon, icon_hl = require("rift.icons").file(f.path)
@@ -406,6 +430,17 @@ function M.render_panel(b, view)
       b:add({ { " " }, { "⟳ ", "RiftAccent" }, { "rebase in progress", "RiftStrong" } })
     end
     b:add({ { " " }, { "C", "RiftKey" }, { a.kind == "jj" and " done  " or " finish  ", "RiftDim" }, { "A", "RiftKey" }, { " abort", "RiftDim" } })
+  end
+  local nmarked = #M.marked(view)
+  if nmarked > 0 then
+    b:add({
+      { " " },
+      { "● ", "RiftAccent" },
+      { nmarked .. " marked", "RiftStrong" },
+      { " · " .. (a.kind == "jj" and "s S m x" or "s u x") .. " act on them · ", "RiftDim" },
+      { "T", "RiftKey" },
+      { " clears", "RiftDim" },
+    })
   end
   b:blank()
   local total = 0
@@ -658,6 +693,9 @@ local function in_section(...)
 end
 
 local function after(view)
+  if view.marks_used then
+    view.marks, view.marks_used = {}, nil
+  end
   pcall(vim.cmd, "checktime")
   M.load(view, { keep = true })
   for _, l in ipairs(require("rift.log").all()) do
@@ -1140,6 +1178,38 @@ M.actions = {
       end)
     end, "git: c commits what's staged"),
   },
+  mark = {
+    "mark the file (or a section's files) for s / S / m / x; again unmarks",
+    function(view, sel)
+      view.marks = view.marks or {}
+      local list = sel and sel.files
+      if not list then
+        local f, section = selected_file(view)
+        list = section and files_in(view, section) or f and { f } or {}
+      end
+      -- All marked already: unmark them. Otherwise mark them all.
+      local all = #list > 0
+      for _, f in ipairs(list) do
+        all = all and view.marks[mark_key(f)] == true
+      end
+      for _, f in ipairs(list) do
+        view.marks[mark_key(f)] = (not all) or nil
+      end
+      view:render()
+      -- On to the next row, to mark a run of files with t t t.
+      if not sel and #list == 1 and api.nvim_get_current_win() == view.wins.panel then
+        local row = api.nvim_win_get_cursor(view.wins.panel)[1]
+        pcall(api.nvim_win_set_cursor, view.wins.panel, { math.min(row + 1, api.nvim_buf_line_count(view.panel_buf)), 0 })
+      end
+    end,
+  },
+  unmark_all = {
+    "clear the marks",
+    function(view)
+      view.marks = {}
+      view:render()
+    end,
+  },
   finish = { "finish the edit", function(view) ops.finish(view.adapter) end },
   abort = { "abort the edit", function(view) ops.abort(view.adapter) end },
   log = { "commit graph", function(view) require("rift.screen").go("log", view.adapter) end },
@@ -1167,7 +1237,7 @@ M.actions.mark_resolved = {
 }
 
 M.HELP_GROUPS = {
-  { "Changes", { "stage", "unstage", "stage_all", "unstage_all", "move", "discard" } },
+  { "Changes", { "stage", "unstage", "stage_all", "unstage_all", "move", "discard", "mark", "unmark_all" } },
   { "Commits", { "commit", "amend", "describe", "new", "finish", "abort", "stash" } },
   { "Conflicts", { "ours", "theirs", "both", "none", "next_conflict", "prev_conflict", "mark_resolved" } },
   { "Remotes", { "push", "fetch" } },
@@ -1214,7 +1284,7 @@ function M.help(view)
     adapter = view.adapter,
     describe = describe,
     extra = {
-      { "V (files)", jj and "select files in the panel, then s / S / m / x on all of them" or "select files in the panel, then s / u / x on all of them" },
+      { "V (files)", jj and "select files in the panel, then s / S / m / x (or t to mark them)" or "select files in the panel, then s / u / x (or t to mark them)" },
       { "v s", jj and "squash the selected lines into @-" or "stage the selected lines" },
       { jj and "v S" or "v u", jj and "split the selected lines into a new change" or "unstage the selected lines" },
       { jj and "v m" or "v x", jj and "move the selected lines into another change" or "discard the selected lines" },
@@ -1232,13 +1302,32 @@ function M.run(name, sel)
   if not a then
     return util.warn("unknown status action " .. tostring(name))
   end
-  if view and view.mode == "status" then
-    a[2](view, sel)
+  if not (view and view.mode == "status") then
+    return
   end
+  -- With files marked, the file actions take them (plus any picked with V).
+  local marked = M.PANEL_VISUAL[name] and name ~= "mark" and M.marked(view) or {}
+  if #marked > 0 and (sel == nil or sel.files) then
+    local seen, files = {}, {}
+    for _, f in ipairs(vim.list_extend(vim.list_extend({}, marked), sel and sel.files or {})) do
+      if not seen[f] then
+        seen[f], files[#files + 1] = true, f
+      end
+    end
+    if name == "stage_all" then
+      name = view.adapter.kind == "jj" and "split" or "stage"
+    elseif name == "unstage" and view.adapter.kind == "jj" then
+      return M.actions.unstage[2](view)
+    end
+    sel = { files = files }
+    view.marks_used = true
+    a = M.actions[name]
+  end
+  a[2](view, sel)
 end
 
 --- Status actions that take files picked with V in the panel.
-M.PANEL_VISUAL = { stage = true, unstage = true, discard = true, stage_all = true, split = true, move = true }
+M.PANEL_VISUAL = { stage = true, unstage = true, discard = true, stage_all = true, split = true, move = true, mark = true }
 
 --- A status key pressed in visual mode in the panel: run it on the files the selection
 --- covers. git: s stages, u unstages, x discards (S stages them too). jj: s squashes,
@@ -1260,7 +1349,9 @@ function M.run_visual(view, name)
     return util.notify("select files in the panel (V, then j / k)")
   end
   local jj = view.adapter.kind == "jj"
-  if name == "stage_all" then
+  if name == "mark" then
+    return M.run("mark", { files = files })
+  elseif name == "stage_all" then
     name = jj and "split" or "stage"
   elseif jj and name == "unstage" then
     return util.notify("u undoes in jj; on selected files: s squashes, S splits, m moves, x discards")

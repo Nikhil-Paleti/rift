@@ -138,9 +138,13 @@ In its diff windows, select lines and press `s` (stage or squash), `u`
 (unstage), `x` (discard), or in jj `S` (split) and `m` (move). `<leader>s`,
 `<leader>u` and `<leader>x` do the same for the hunk under the cursor. Inside a
 changed block the whole hunk moves; inside a block of added or removed lines,
-only the lines you selected do. In the panel, `V` over several files and the
-same keys act on all of them: `s` `u` `x` in git, `s` `S` `m` `x` in jj (say,
-`V` `j` `S` splits two files into a new change). In the commit editor, `:w` or `<C-s>` commits,
+only the lines you selected do. In the panel, `t` marks the file under the
+cursor (on a section header, all its files; again unmarks) and moves down, and
+`T` clears the marks. With files marked, the same keys act on all of them: `s`
+`u` `x` in git, `s` `S` `m` `x` in jj, so `t` on the first file, `t` on the
+fifth, then `S` splits just those two into a new change. `V` over a run of
+files works too, with those keys or with `t` to mark the run. Marks clear once
+an action uses them. In the commit editor, `:w` or `<C-s>` commits,
 `q` cancels and keeps a draft, and `<C-a>` switches to amend.
 
 A conflicted file opens in three panes: ours on the left, the result in the

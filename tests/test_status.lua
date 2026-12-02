@@ -331,6 +331,42 @@ return {
     end,
   },
   {
+    "jj: t marks files that aren't next to each other, S splits just those, T clears",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "extra.txt", "more\n")
+      local v = H.status(dir)
+      H.goto_row(v, "extra.txt")
+      H.keys("t")
+      H.goto_row(v, "util.lua")
+      H.keys("t")
+      H.contains(H.panel_lines(v), "2 marked")
+      H.goto_row(v, "notes.txt")
+      H.keys("tT") -- T clears every mark
+      H.not_contains(H.panel_lines(v), "marked")
+      H.goto_row(v, "extra.txt")
+      H.keys("t")
+      H.goto_row(v, "util.lua")
+      H.keys("t")
+      H.goto_row(v, "util.lua")
+      H.keys("t") -- t again unmarks (then the cursor moves on a row)
+      H.not_contains(H.panel_lines(v), "2 marked")
+      H.goto_row(v, "util.lua")
+      H.keys("t")
+      H.goto_row(v, "notes.txt") -- the cursor on another file doesn't matter once files are marked
+      local restore = stub_input("first and last")
+      H.keys("S")
+      restore()
+      H.eq("first and last", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("extra.txt\nsrc/util.lua", H.sh(dir, "jj diff --name-only -r @- 2>/dev/null"))
+      H.eq("notes.txt", H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"))
+      H.not_contains(H.panel_lines(v), "marked") -- used up
+    end,
+  },
+  {
     "git: V over files in the panel, then s stages them all, across sections",
     function()
       local dir = H.git_repo()
