@@ -167,6 +167,43 @@ function Jj:stats(left, right)
   return parse_stats(res.stdout)
 end
 
+--- Graph previews for many commits in one jj call: { [id] = { message, files, parent } }
+--- with line counts in the files. Merges are left out (their preview diffs against
+--- the first parent, which the commit's own diff doesn't).
+---@param list string[]
+function Jj:previews(list)
+  if #list == 0 then
+    return {}
+  end
+  local template = table.concat({
+    '"\\x1e" ++ commit_id',
+    "description",
+    'parents.map(|c| c.commit_id()).join(" ")',
+    'if(parents.len() == 1, self.diff().summary(), "")',
+    'if(parents.len() == 1, self.diff().git(0), "")',
+  }, ' ++ "\\x1f" ++ ')
+  local res = self:run({ "log", "--no-graph", "-r", table.concat(list, " | "), "-T", template })
+  local out = {}
+  if res.code ~= 0 then
+    return out
+  end
+  for rec in res.stdout:gmatch("[^" .. REC .. "]+") do
+    local f = vim.split(rec, SEP, { plain = true })
+    local parents = ids(f[3] or "")
+    if f[1] and f[1] ~= "" and #parents == 1 then
+      local files, stats = parse_summary(f[4] or ""), parse_stats(f[5] or "")
+      for _, file in ipairs(files) do
+        local st = stats[file.path]
+        if st then
+          file.added, file.removed, file.binary = st.added, st.removed, st.binary
+        end
+      end
+      out[f[1]] = { message = vim.trim(f[2] or ""), files = files, parent = parents[1] }
+    end
+  end
+  return out
+end
+
 function Jj:show(id, path)
   local res = self:run({ "file", "show", "-r", id, "--", fileset(path) })
   if res.code ~= 0 then

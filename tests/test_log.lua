@@ -339,6 +339,44 @@ if vim.fn.executable("jj") == 1 then
       end,
     },
     {
+      "jj: the previews of your commits load with the graph, and moving through them runs no jj",
+      function()
+        local dir = H.jj_repo()
+        H.write(dir, "notes.txt", "a\nb\n")
+        local l = H.open_log(dir)
+        local seen = {}
+        local calls = jj_calls(function()
+          for _ = 1, 4 do
+            local c = l:commit_at()
+            if c and not c.immutable then
+              local lines = H.preview_lines(l)
+              H.ok(lines[1]:find(c.short, 1, true), "the preview is of the commit under the cursor: " .. lines[1])
+              H.ok(#lines > 3, "and it has loaded")
+              seen[#seen + 1] = { id = c.id }
+            end
+            H.keys("j")
+            l:preview_at_cursor() -- what CursorMoved does, after a short pause
+            H.settle()
+          end
+        end)
+        H.ok(#seen >= 2, "moved over at least two of your commits")
+        H.eq({}, calls)
+        -- The same as loading each preview on its own.
+        local a = l.adapter
+        for _, s in ipairs(seen) do
+          local e = l.cache[s.id]
+          H.eq(a:message(s.id), e.message)
+          local files = a:changed_files(e.parent, s.id)
+          local stats = a:stats(e.parent, s.id)
+          for _, f in ipairs(files) do
+            local st = stats[f.path] or {}
+            f.added, f.removed, f.binary = st.added, st.removed, st.binary
+          end
+          H.eq(files, e.files)
+        end
+      end,
+    },
+    {
       "jj: e makes the commit @, edits land in it, C goes back",
       function()
         local dir = H.jj_repo()
