@@ -172,7 +172,7 @@ local cases = {
       H.contains(lines, "Push feature")
       H.contains(lines, "p    push to origin/feature  · 2 commits")
       H.contains(lines, "f    force with lease")
-      H.contains(lines, "F    fetch all remotes")
+      H.contains(lines, "F    fetch trunk and the branches you track")
       H.contains(lines, "r    pull, rebasing feature")
       H.keys("p")
       H.settle()
@@ -241,6 +241,58 @@ local cases = {
       local e = entries(dir)[2]
       H.ok(e.ok, "pull ran: " .. tostring(e.note))
       H.eq("upstream-work", git(dir, "log -1 --format=%s"))
+    end,
+  },
+  {
+    "git: F fetches trunk and tracked branches only, pruning one deleted on the remote; a fetches everything",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main feature main:refs/heads/other main:refs/heads/gone && git fetch -q origin")
+      git(dir, "branch -q --track gone origin/gone")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m on-feature && git push -q origin feature"
+        .. " && git checkout -q main && git commit -q --allow-empty -m on-main && git push -q origin main main:other && git push -q origin --delete gone")
+      local before_other = git(dir, "rev-parse origin/other")
+      local s = H.screen(dir)
+      local lines = menu("F")
+      H.contains(lines, "F    fetch trunk and the branches you track")
+      H.contains(lines, "a    fetch everything from every remote  · slow on a big remote")
+      H.keys("F")
+      H.settle()
+      -- feature (tracked) and main (trunk) moved; other didn't; gone is pruned.
+      H.eq(H.sh(bare, "git rev-parse feature"), git(dir, "rev-parse origin/feature"))
+      H.eq(H.sh(bare, "git rev-parse main"), git(dir, "rev-parse origin/main"))
+      H.eq(before_other, git(dir, "rev-parse origin/other"))
+      H.eq("", git(dir, "for-each-ref refs/remotes/origin/gone"))
+      local e = entries(dir)[#entries(dir)]
+      H.ok(e.ok, "the fetch ran: " .. tostring(e.note))
+      H.eq("fetch origin: 3 branches", e.label)
+      H.eq("3 refs updated", e.note)
+      H.contains(H.screen_lines(s), "⎇ gone  → origin/gone gone")
+      -- a fetches the rest.
+      menu("F", "a")
+      H.eq(H.sh(bare, "git rev-parse other"), git(dir, "rev-parse origin/other"))
+      H.eq("fetch --all", entries(dir)[#entries(dir)].label)
+    end,
+  },
+  {
+    "git: F with nothing tracked and no remote trunk yet says so, or drops the trunk that's missing",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main")
+      -- Forget origin/HEAD and every remote-tracking ref, as in a fresh clone that never fetched.
+      H.sh(dir, "git symbolic-ref -d refs/remotes/origin/HEAD; git for-each-ref --format='delete %(refname)' refs/remotes | git update-ref --stdin && git branch -q --unset-upstream feature")
+      H.screen(dir)
+      menu("F", "F")
+      local e = entries(dir)[#entries(dir)]
+      H.ok(e.ok, "the fetch ran: " .. tostring(e.note))
+      H.eq(H.sh(bare, "git rev-parse main"), git(dir, "rev-parse origin/main"))
+      H.eq("", git(dir, "for-each-ref refs/remotes/origin/master"))
+      git(dir, "remote remove origin")
+      menu("F", "F")
+      H.contains(H.notes, "no remote to fetch from")
     end,
   },
   {
@@ -453,6 +505,39 @@ local cases = {
       H.contains(H.screen_lines(s), "⇡ feature@origin  tracked")
       menu("F", "F")
       H.ok(entries(dir)[#entries(dir)].ok, "fetch ran")
+    end,
+  },
+  {
+    "jj: F fetches trunk and tracked bookmarks only; a fetches everything",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature main:refs/heads/other main:refs/heads/gone")
+      jj(dir, "git fetch")
+      jj(dir, "bookmark track feature@origin gone@origin")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m on-feature && git push -q origin feature"
+        .. " && git checkout -q main && git commit -q --allow-empty -m on-main && git push -q origin main main:other && git push -q origin --delete gone")
+      local function at(name)
+        return jj(dir, ("log --no-graph -r 'remote_bookmarks(exact:%q, exact:\"origin\")' -T commit_id"):format(name))
+      end
+      local before_other = at("other")
+      H.screen(dir)
+      local lines = menu("F")
+      H.contains(lines, "F    fetch trunk and the bookmarks you track")
+      H.contains(lines, "a    fetch everything from every remote")
+      H.keys("F")
+      H.settle()
+      H.eq(H.sh(bare, "git rev-parse feature"), at("feature"))
+      H.eq(H.sh(bare, "git rev-parse main"), at("main"))
+      H.eq(before_other, at("other"))
+      H.eq("", at("gone"))
+      local e = entries(dir)[#entries(dir)]
+      H.ok(e.ok, "the fetch ran: " .. tostring(e.note))
+      H.eq("fetch origin: 3 bookmarks", e.label)
+      menu("F", "a")
+      H.eq(H.sh(bare, "git rev-parse other"), at("other"))
+      H.eq("fetch --all-remotes", entries(dir)[#entries(dir)].label)
     end,
   },
   {
