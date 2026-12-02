@@ -1025,7 +1025,14 @@ function Branches:render_side()
       elseif e.running then
         chunks[#chunks + 1] = { " · running", "RiftDim" }
       end
+      local took = output.elapsed(e)
+      if took then
+        chunks[#chunks + 1] = { " · " .. took, "RiftDim" }
+      end
       side_line(lines, marks, chunks)
+      map[#lines] = e
+      -- The command itself, under its result.
+      side_line(lines, marks, { { "         " }, { "$ " .. e.cmd, "RiftDim" } })
       map[#lines] = e
     end
     self.side_map = map

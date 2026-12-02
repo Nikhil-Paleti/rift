@@ -185,7 +185,10 @@ In the branches view (`:RiftBranches` or `3`):
 
 The right pane shows the selected branch's latest commits and, under them, the
 output log: one line per push, fetch or pull with a spinner while it runs and
-a short result (`updated`, `rejected, fetch first`, `3 refs updated`).
+a short result (`updated`, `rejected, fetch first`, `3 refs updated`), how long
+it took, and under it the command that ran (`$ jj git fetch -b exact:develop
+--remote exact:origin`). `<CR>` shows the full output, headed by the exact command
+line with every flag and environment variable rift adds, ready to paste.
 
 In the stash view (`:RiftStash` or `4`): `<CR>` opens the stash in the diff
 view, `a` applies it, `p` pops it, `D` drops it after asking, `z` stashes your
