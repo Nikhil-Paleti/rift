@@ -180,6 +180,7 @@ M.defaults = {
       ["f"] = "fetch_one", -- just this branch (a local one: its remote branch)
       ["F"] = "fetch",
       ["d"] = "diff",
+      ["c"] = "pick_from", -- the branch's commits you don't have, in the graph: c picks
       ["y"] = "copy",
       ["u"] = "undo",
       ["W"] = "widen", -- show all remote branches, or just yours again
