@@ -301,6 +301,7 @@ In the diff windows of a PR:
 | `]t` `[t` | next / previous open thread, across files |
 | `S` | submit the review: approve, request changes or comment |
 | `C` | the PR's conversation (below) |
+| `m` | jj, your own PRs: move the file under the cursor to another PR in your chain, like `m` in status. Pick a change above or below; the file's changes leave this PR's commits and go into it, with a warning when a change in between touches the file. Then it offers to push the stack's bookmarks so the PRs update |
 
 In the panel: `]t` `[t`, `S`, `C`, `gx` (open the PR in the browser) and `R`
 (fetch new commits and comments). `?` lists them all.

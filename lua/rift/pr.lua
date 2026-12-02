@@ -1310,6 +1310,131 @@ function M.refresh_conversation(st)
   end
 end
 
+-- Moving files between PRs (jj) ------------------------------------------------------
+
+local function jj_fileset(path)
+  return 'root-file:"' .. path:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
+end
+
+--- The file m acts on: the panel row under the cursor, else the open file.
+local function file_here(v)
+  local api_ = vim.api
+  if api_.nvim_get_current_win() == v.wins.panel then
+    local item = v:item_at_cursor()
+    if item and item.kind == "file" then
+      return v.files[item.idx]
+    end
+    return nil
+  end
+  return v.files[v.current or 0]
+end
+
+--- m: move a file from this PR to another PR in your chain (jj, your own PRs). Its
+--- changes leave this PR's commits and go into the commit you pick, above or below in
+--- the stack; jj rebases what's in between. Then it offers to push the stack.
+local function move(v)
+  local a = M.home(v)
+  local st = M.state(v)
+  if a.kind ~= "jj" then
+    return util.notify("moving files between PRs works in jj repos")
+  end
+  local f = file_here(v)
+  if not f then
+    return util.notify("put the cursor on a file of the PR to move it")
+  end
+  local ops = require("rift.ops")
+  util.spawn(function()
+    local q = function(s)
+      return '"' .. s:gsub('"', '\\"') .. '"'
+    end
+    local head = ("bookmarks(exact:%s)"):format(q(st.head_ref))
+    if vim.trim(a:run({ "log", "--no-graph", "-r", head, "-T", '"x"' }).stdout) == "" then
+      return util.notify(("#%d's branch %s isn't a bookmark here: m moves files between your own PRs"):format(st.number, st.head_ref))
+    end
+    local base = ("(trunk() | bookmarks(exact:%s) | remote_bookmarks(exact:%s))"):format(q(st.base_ref), q(st.base_ref))
+    local mine = ("(::%s ~ ::%s)"):format(head, base)
+    local from = ("(%s & files(%s))"):format(mine, jj_fileset(f.path))
+    local function changes(revset)
+      local res = a:run({ "log", "--no-graph", "-r", revset, "-T", 'change_id ++ "\x1f" ++ change_id.shortest(8) ++ "\x1f" ++ if(description, description.first_line(), "(no description)") ++ "\x1f" ++ local_bookmarks.map(|b| b.name()).join(" ") ++ "\n"' })
+      local out = {}
+      for _, l in ipairs(util.lines(res.stdout)) do
+        local id, short, subject, bms = unpack(vim.split(l, "\x1f", { plain = true }))
+        out[#out + 1] = { id = id, short = short, subject = subject, bookmarks = bms ~= "" and bms or nil }
+      end
+      return out
+    end
+    if #changes(from) == 0 then
+      return util.notify(f.path .. " isn't changed in your " .. st.head_ref .. " (push or fetch it first?)")
+    end
+    -- The rest of the chain: changes above this PR (later PRs) and below it (earlier
+    -- ones), down to trunk.
+    local above = changes(("descendants(%s) ~ %s ~ immutable()"):format(head, head))
+    -- (Local main / master / trunk too: a repo without a remote has no trunk()).
+    local below = changes(('(trunk()..%s) ~ %s ~ immutable() ~ ::(bookmarks(exact:"main") | bookmarks(exact:"master") | bookmarks(exact:"trunk"))'):format(base, mine))
+    local items = {}
+    local function add(c, where)
+      items[#items + 1] = {
+        chunks = {
+          { where == "above" and "↑ " or "↓ ", "RiftKey" },
+          { c.short .. "  ", "RiftHash" },
+          { c.subject, "RiftFile" },
+          { c.bookmarks and ("  " .. c.bookmarks) or "", "RiftTag" },
+          { "  " .. where, "RiftDim" },
+        },
+        commit = c,
+        above = where == "above",
+        preview_cmd = a:show_cmd(c.id),
+      }
+    end
+    for i = #above, 1, -1 do
+      add(above[i], "above")
+    end
+    for _, c in ipairs(below) do
+      add(c, "below")
+    end
+    if #items == 0 then
+      return util.notify("no other changes in this chain to move " .. f.path .. " to")
+    end
+    vim.schedule(function()
+      require("rift.picker").select(items, { title = ("Move %s out of #%d into"):format(util.basename(f.path), st.number) }, function(item)
+        util.spawn(function()
+          local t = item.commit.id
+          -- The changes in between lose (or gain) these edits; if they touch the file too
+          -- they'll conflict, so say so first.
+          local between = item.above and ("(heads(%s)..%s) ~ %s"):format(from, t, t) or ("(%s..roots(%s)) ~ roots(%s)"):format(t, from, from)
+          local hit = util.lines(a:run({ "log", "--no-graph", "-r", between, "-T", 'change_id.shortest(8) ++ "\n"', "--", jj_fileset(f.path) }).stdout)
+          if #hit > 0 and not ops.confirm(("%s in between also %s %s, so this can leave %s conflicted (u undoes it). Move anyway?"):format(
+            #hit == 1 and hit[1] or (#hit .. " changes"), #hit == 1 and "touches" or "touch", f.path, #hit == 1 and "it" or "them"
+          )) then
+            return
+          end
+          local res = a:run({ "squash", "--from", from, "--into", t, "--use-destination-message", "--keep-emptied", "--", jj_fileset(f.path) }, true)
+          if res.code ~= 0 then
+            return util.warn("couldn't move " .. f.path .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^Error: ", ""))
+          end
+          util.notify(("moved %s into %s %s · u undoes it"):format(f.path, item.commit.short, item.commit.subject))
+          -- Every bookmark in the stack may have moved: push them so the PRs update.
+          local stack = ("(trunk()..(%s | descendants(%s))) & bookmarks()"):format(head, head)
+          local names = {}
+          for _, c in ipairs(changes(stack)) do
+            for name in (c.bookmarks or ""):gmatch("%S+") do
+              names[#names + 1] = (name:gsub("%*$", ""))
+            end
+          end
+          if #names > 0 and ops.confirm(("Push %s so the PRs on GitHub update?"):format(table.concat(names, ", "))) then
+            local args = { "git", "push" }
+            for _, n in ipairs(names) do
+              vim.list_extend(args, { "-b", "exact:" .. n })
+            end
+            require("rift.output").run(a, "push the stack: " .. table.concat(names, " "), args, { kind = "push" })
+          end
+          ops.refresh_all()
+        end)
+      end)
+    end)
+  end)
+end
+
 local function browse(v)
   local st = M.state(v)
   if not (st and st.url) then
@@ -1331,6 +1456,7 @@ M.actions = {
   submit = { "submit the review: comment, approve or request changes", submit },
   browse = { "open the PR on GitHub", browse },
   conversation = { "the PR's conversation: description, comments and reviews", function(v) conversation(v) end },
+  move = { "move this file to another PR in your chain (above or below)", move },
 }
 
 --- Run a PR action by name in the current view.
@@ -1466,7 +1592,7 @@ end
 function M.help_spec()
   return {
     groups = {
-      { "Review", { "comment", "reply", "resolve", "next_thread", "prev_thread", "conversation", "submit", "browse" } },
+      { "Review", { "comment", "reply", "resolve", "next_thread", "prev_thread", "conversation", "submit", "browse", "move" } },
       { "Files", { "select", "next_file", "prev_file", "toggle_tree", "goto_file", "copy_path" } },
       { "Revisions", { "next_commit", "prev_commit", "back", "toggle_merge_base", "history" } },
       { "View", { "refresh", "focus_panel", "close", "help" } },

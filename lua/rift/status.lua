@@ -1153,7 +1153,8 @@ local function jj_move(view, sel)
         -- Moving up: the changes in between lose these edits. If they touch the same
         -- files they'll conflict, so say so first.
         if item.above and #paths > 0 then
-          local args = { "log", "--no-graph", "-r", ("(@..%s) ~ %s"):format(item.commit.id, item.commit.id), "-T", 'change_id.shortest(8) ++ "\n"', "--" }
+          local t = item.commit.change or item.commit.id
+          local args = { "log", "--no-graph", "-r", ("(@..%s) ~ %s"):format(t, t), "-T", 'change_id.shortest(8) ++ "\n"', "--" }
           for _, p in ipairs(paths) do
             args[#args + 1] = jj_fileset(p)
           end
@@ -1168,9 +1169,9 @@ local function jj_move(view, sel)
         end
         local n
         if sel then
-          n = jj_move_hunks(view, f, sel, item.commit.id, "move")
+          n = jj_move_hunks(view, f, sel, item.commit.change or item.commit.id, "move")
         else
-          n = jj_whole(view, item.commit.id, "move", files)
+          n = jj_whole(view, item.commit.change or item.commit.id, "move", files)
         end
         if n then
           util.notify(("moved into %s %s"):format(item.commit.short, item.commit.subject or ""))

@@ -507,13 +507,19 @@ return {
         end
         error("f3 not offered: " .. table.concat(offered, " | "))
       end
+      H.write(dir, "scratch.txt", "edited while moving\n")
       H.keys("m")
       H.settle()
       vim.ui.select, require("rift.ops").confirm = real_select, real_confirm
       H.contains(table.concat(offered, "\n"), "f3 above")
       H.ok(not asked, "f2 doesn't touch app.lua, so no warning")
-      H.eq("", H.sh(dir, [[jj diff --name-only -r 'description(exact:"f1
-")' 2>/dev/null]]), "f1 is empty now")
+      -- The move snapshotted an edit made after the picker opened (which rewrites f2
+      -- and f3): it still lands on the one f3, not a stale copy of it.
+      H.eq("f3", H.sh(dir, [[jj log --no-graph -r 'description(exact:"f3
+")' -T 'description.first_line() ++ "
+"' 2>/dev/null]]))
+      H.eq("scratch.txt", H.sh(dir, [[jj diff --name-only -r 'description(exact:"f1
+")' 2>/dev/null]]), "f1 keeps only the new edit")
       H.contains(H.sh(dir, [[jj diff --name-only -r 'description(exact:"f3
 ")' 2>/dev/null]]), "src/app.lua")
       H.eq("local M = {}\nfunction M.run()\n  return 2\nend\nreturn M", H.sh(dir, [[jj file show -r 'description(exact:"f3

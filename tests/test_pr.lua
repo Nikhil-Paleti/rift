@@ -611,6 +611,46 @@ return {
     end,
   },
   {
+    "jj: m in a PR moves a file to another change in your chain, then offers to push",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir, d = H.jj_repo(), gh_dir()
+      write_pr(d, dir) -- #7: main <- feature (f1, f2, f3)
+      local v = open_pr(dir, d)
+      H.goto_row(v, "new.lua")
+      local real_select, ops = vim.ui.select, require("rift.ops")
+      local real_confirm = ops.confirm
+      local offered, asked = {}, {}
+      ops.confirm = function(msg)
+        asked[#asked + 1] = msg
+        return false -- don't push in a test
+      end
+      vim.ui.select = function(items, opts, cb)
+        for _, it in ipairs(items) do
+          offered[#offered + 1] = opts.format_item(it)
+        end
+        for _, it in ipairs(items) do
+          if opts.format_item(it):find("above", 1, true) then
+            return cb(it)
+          end
+        end
+      end
+      local ok, err = pcall(function()
+        H.keys("m")
+        H.settle()
+      end)
+      vim.ui.select, ops.confirm = real_select, real_confirm
+      assert(ok, err)
+      H.contains(table.concat(offered, "\n"), "above")
+      -- f3 no longer adds src/new.lua; the change above it (@) does.
+      H.eq("", H.sh(dir, [[jj diff --name-only -r 'description(exact:"f3\n")' 2>/dev/null]]))
+      H.contains(H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"), "src/new.lua")
+      H.contains(table.concat(asked, "\n"), "Push feature")
+    end,
+  },
+  {
     "the PR list's other views are rows at the end without snacks",
     function()
       local dir, d = H.git_repo(), gh_dir()

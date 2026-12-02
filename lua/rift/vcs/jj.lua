@@ -172,6 +172,7 @@ local LOG_T = table.concat({
   'if(current_working_copy, "1", "")',
   'if(empty, "1", "")',
   'local_bookmarks.map(|b| b.name()).join(" ")',
+  "change_id",
 }, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
 
 local function parse_log(out)
@@ -189,6 +190,9 @@ local function parse_log(out)
         wc = f[6] == "1",
         empty = f[7] == "1",
         bookmarks = f[8] ~= "" and f[8] or nil,
+        -- The change id stays put when jj rewrites the commit (a snapshot, a rebase):
+        -- aim commands at it, not at the commit id.
+        change = f[9],
       }
     end
   end
@@ -429,7 +433,7 @@ function Jj:history(path, opts)
     for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
       local f = vim.split(rec:gsub("^\n+", ""), SEP, { plain = true })
       if f[1] and f[1] ~= "" then
-        extra[f[1]] = parse_summary(f[9] or "")[1]
+        extra[f[1]] = parse_summary(f[10] or "")[1]
       end
     end
     for _, c in ipairs(parse_log(res.stdout)) do
