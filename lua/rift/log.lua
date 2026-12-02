@@ -353,8 +353,50 @@ function Log:refresh(opts)
     if line then
       pcall(api.nvim_win_set_cursor, self.win, { line, 0 })
     end
+    if a.previews then
+      self:prefetch(gen)
+    end
     self:preview_at_cursor()
   end)
+end
+
+--- Load the previews of your own commits on the graph in one call, so moving
+--- through them shows each at once (a call per commit costs in big repos). The
+--- commit under the cursor shows as loading meanwhile.
+local PREFETCH_MAX = 100
+
+function Log:prefetch(gen)
+  local want = {}
+  for _, row in ipairs(self.rows or {}) do
+    local c = row.commit
+    if c and not c.immutable and not self.cache[c.id] and #want < PREFETCH_MAX then
+      want[#want + 1] = c.id
+    end
+  end
+  if #want == 0 then
+    return
+  end
+  local c = self:commit_at()
+  if c and not self.cache[c.id] then
+    self.previewing = c.id
+    self:render_preview(c)
+  end
+  local pending = {}
+  for _, id in ipairs(want) do
+    pending[id] = true
+  end
+  self.prefetching = pending
+  local got = self.adapter:previews(want)
+  if self.prefetching == pending then
+    self.prefetching = nil
+  end
+  if gen ~= self.gen or not self:valid() then
+    return
+  end
+  for id, entry in pairs(got) do
+    self.cache[id] = entry
+  end
+  self.previewing = nil
 end
 
 function Log:first_commit_line()
@@ -606,8 +648,8 @@ function Log:preview_at_cursor()
   end
   self.previewing = c.id
   self:render_preview(c)
-  if self.cache[c.id] then
-    return
+  if self.cache[c.id] or (self.prefetching and self.prefetching[c.id]) then
+    return -- cached, or on its way with the others
   end
   util.spawn(function()
     local a = self.adapter
