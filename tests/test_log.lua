@@ -409,6 +409,45 @@ if vim.fn.executable("jj") == 1 then
       end,
     },
     {
+      "jj: p on a trunk commit refuses (it would rebase every branch on it)",
+      function()
+        local dir = H.jj_repo()
+        H.bare_remote(dir, true)
+        H.sh(dir, "git push -q origin main")
+        local before = jj(dir, "op log -n 1 --no-graph -T id")
+        local l = H.open_log(dir)
+        H.log_goto(l, "init")
+        H.ok(l:commit_at().immutable, "init is on trunk")
+        local real = vim.ui.input
+        vim.ui.input = function()
+          error("asked for a commit to pick")
+        end
+        H.keys("p")
+        vim.ui.input = real
+        H.settle()
+        H.contains(table.concat(H.notes, "\n"), "immutable")
+        H.eq(before, jj(dir, "op log -n 1 --no-graph -T id"), "nothing changed")
+      end,
+    },
+    {
+      "jj: p with a bookmark whose commits are already after the target copies nothing",
+      function()
+        local dir = H.jj_repo()
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        local real = vim.ui.input
+        vim.ui.input = function(_, cb)
+          cb("feature")
+        end
+        H.keys("p")
+        vim.ui.input = real
+        H.settle()
+        H.eq("1", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")' -T '"x"' | wc -c | tr -d ' ']]))
+        H.eq("f1", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")-' -T 'description.first_line()']]))
+        H.contains(table.concat(H.notes, "\n"), "has no commits")
+      end,
+    },
+    {
       "jj: p on a full hash you don't have fetches it from the remote, then picks it in",
       function()
         local dir = H.jj_repo()

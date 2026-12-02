@@ -466,6 +466,10 @@ end
 --- the copy. A full hash you don't have yet is fetched from a remote first. git:
 --- cherry-picks onto HEAD only.
 function M.pick_into(a, target)
+  if a.kind == "jj" and target.immutable then
+    -- Inserting after a trunk commit would rebase every branch built on it.
+    return util.warn(target.short .. " is immutable (it's on trunk): p on one of your changes, or n starts a new change on it")
+  end
   local full = "^" .. string.rep("%x", 40) .. "$"
   local prompt = a.kind == "jj" and ("Pick in after %s (hash, bookmark or revset): "):format(target.short)
     or "Cherry-pick onto HEAD (hash or branch): "
@@ -533,7 +537,8 @@ function M.pick_into(a, target)
       local is_bm = a:run({ "log", "--no-graph", "-r", bm, "-T", '"x"' })
       if is_bm.code == 0 and vim.trim(is_bm.stdout) ~= "" then
         -- trunk() is main@origin; a repo without a remote also has just a local main.
-        rev = ('::%s ~ ::(trunk() | bookmarks(exact:"main") | bookmarks(exact:"master") | bookmarks(exact:"trunk") | %s)'):format(bm, target.id)
+        -- Commits already after the target stay put: picking them again would copy them.
+        rev = ('::%s ~ ::(trunk() | bookmarks(exact:"main") | bookmarks(exact:"master") | bookmarks(exact:"trunk") | %s) ~ %s::'):format(bm, target.id, target.id)
       end
       local function ids()
         local res = a:run({ "log", "--no-graph", "-r", rev, "-T", 'commit_id ++ "\n"' })
@@ -549,12 +554,23 @@ function M.pick_into(a, target)
         list = ids()
       end
       if list and #list == 0 and rev ~= text then
-        return util.notify(text .. " has no commits that aren't on trunk or already below " .. target.short)
+        return util.notify(text .. " has no commits that aren't on trunk or already in " .. target.short .. "'s branch")
       end
       if not list or #list == 0 then
         cleanup()
         return util.warn(text .. " isn't a commit here (a full 40-character hash gets fetched from the remote)")
       end
+      -- Conflicts the pick makes, anywhere from the target up (the copies and every change
+      -- rebased onto them), not ones that were there before.
+      local function conflicted()
+        local out = a:run({ "log", "--no-graph", "-r", ("%s:: & conflicts()"):format(target.id), "-T", 'change_id ++ "\\n"' })
+        local set = {}
+        for _, id in ipairs(util.lines(out.stdout)) do
+          set[id] = true
+        end
+        return set
+      end
+      local had = conflicted()
       local res = a:run({ "duplicate", rev, "--insert-after", target.id }, true)
       cleanup()
       if res.code ~= 0 then
@@ -562,8 +578,11 @@ function M.pick_into(a, target)
         return ops.refresh_all()
       end
       local what = #list == 1 and list[1]:sub(1, 8) or (#list .. " commits")
-      local conflicted = a:run({ "log", "--no-graph", "-r", ("%s+ & conflicts()"):format(target.id), "-T", '"x"' })
-      if vim.trim(conflicted.stdout) ~= "" then
+      local new_conflicts = 0
+      for id in pairs(conflicted()) do
+        new_conflicts = new_conflicts + (had[id] and 0 or 1)
+      end
+      if new_conflicts > 0 then
         util.warn(("picked %s in after %s, with conflicts: X on it resolves them, u undoes the pick"):format(what, target.short))
       else
         util.notify(("picked %s in after %s · u undoes it"):format(what, target.short))
