@@ -818,9 +818,16 @@ local function compose(v, opts)
       M.drafts[opts.key] = text
       save_for_key(opts.key)
       util.notify("draft kept: it's saved and comes back next time")
-      if v and v:valid() then
-        pcall(M.redecorate, v)
-      end
+    elseif M.drafts[opts.key] then
+      -- Emptied (or back to where it started): the draft goes, on disk too.
+      M.drafts[opts.key] = nil
+      save_for_key(opts.key)
+      util.notify("draft deleted")
+    else
+      return
+    end
+    if v and v:valid() then
+      pcall(M.redecorate, v)
     end
   end
   vim.keymap.set("n", "q", function()

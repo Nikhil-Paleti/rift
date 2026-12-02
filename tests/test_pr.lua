@@ -696,6 +696,45 @@ return {
     end,
   },
   {
+    "emptying a draft reply and closing the box deletes the draft, on disk too",
+    function()
+      local pr = require("rift.pr")
+      local dir, d = H.git_repo(), gh_dir()
+      write_pr(d, dir)
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      local function reply(lines)
+        api.nvim_set_current_win(v.wins.right)
+        api.nvim_win_set_cursor(v.wins.right, { 3, 0 })
+        H.keys("r")
+        local c = pr.composer
+        assert(c, "no reply editor open")
+        vim.cmd("stopinsert")
+        if lines then
+          api.nvim_buf_set_lines(c.buf, 0, -1, false, lines)
+        end
+        api.nvim_set_current_win(c.win)
+        return c
+      end
+      reply({ "half a reply" })
+      H.keys("q")
+      H.settle()
+      H.contains(H.panel_lines(v), "1 draft reply")
+      local c = reply()
+      H.eq({ "half a reply" }, api.nvim_buf_get_lines(c.buf, 0, -1, false))
+      api.nvim_buf_set_lines(c.buf, 0, -1, false, { "" })
+      H.keys("q")
+      H.settle()
+      H.not_contains(H.panel_lines(v), "draft repl")
+      H.not_contains(virt_text(api.nvim_win_get_buf(v.wins.right)), "draft reply")
+      -- A restart: nothing comes back.
+      vim.cmd("RiftClose")
+      pr.drafts = {}
+      v = open_pr(dir, d)
+      H.not_contains(H.panel_lines(v), "draft repl")
+    end,
+  },
+  {
     "the PR list's other views are rows at the end without snacks",
     function()
       local dir, d = H.git_repo(), gh_dir()
