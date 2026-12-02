@@ -617,6 +617,8 @@ function M.open(log)
   end
   vim.wo[state.preview_win].winbar = "%#RiftWinbarRev# result %#RiftWinbarSep#│ %#RiftDim#preview, nothing changed yet"
   api.nvim_set_current_win(state.win)
+  -- Keep the graph's hint bar at the very bottom, under the plan.
+  require("rift.hintbar").to_bottom()
   -- Highlight the verbs and hashes.
   vim.api.nvim_buf_call(buf, function()
     vim.cmd([[syntax match RiftPlanPick /^\s*\(pick\|p\)\>/
