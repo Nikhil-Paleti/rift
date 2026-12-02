@@ -247,6 +247,8 @@ M.defaults = {
     },
     -- An issue's window (:RiftIssues): the description and its comments.
     issue = {
+      ["c"] = "comment",
+      ["r"] = "reply", -- a new comment quoting the one under the cursor
       ["]]"] = "next",
       ["[["] = "prev",
       ["R"] = "refresh",

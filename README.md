@@ -317,6 +317,8 @@ first. There:
 
 | Key | Does |
 | --- | --- |
+| `c` | comment on the issue |
+| `r` | reply, quoting the comment under the cursor |
 | `]]` `[[` | next / previous comment |
 | `R` | fetch the issue again |
 | `gx` | open it on GitHub |
@@ -353,7 +355,7 @@ require("rift").setup({
     pr = { ["]t"] = "next_thread", S = "submit", gx = "browse" --[[ … ]] },
     pr_diff = { ["n c"] = "comment", ["x c"] = "comment", ["n R"] = "resolve" --[[ … ]] },
     pr_conversation = { c = "comment", r = "reply", q = "close" --[[ … ]] },
-    issue = { ["]]"] = "next", R = "refresh", q = "close" --[[ … ]] },
+    issue = { c = "comment", r = "reply", q = "close" --[[ … ]] },
   },
 })
 ```

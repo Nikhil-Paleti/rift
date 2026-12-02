@@ -243,7 +243,7 @@ local function footer(km)
 end
 
 --- Keys named in the window's footer, in order.
-M.footer = { { "browse", "GitHub" }, { "help", "keys" }, { "close", "close" } }
+M.footer = { { "comment", "comment" }, { "reply", "quote reply" }, { "browse", "GitHub" }, { "help", "keys" }, { "close", "close" } }
 
 --- Show issue state `st` ({ git, repo, home, issue }) in a window over the editor.
 ---@param opts? { last?: boolean, row?: integer }
@@ -305,7 +305,62 @@ local function step(r, dir)
   end
 end
 
+--- Write a comment on the issue; `quote` starts it with a quoted entry. The
+--- issue window closes while you write and comes back after.
+local function comment(r, quote)
+  local st = r.st
+  local row = api.nvim_win_get_cursor(r.win)[1]
+  M.close()
+  local initial = quote and require("rift.pr").quote(quote.body)
+  local n = st.issue.number
+  local sent = false
+  local c = require("rift.pr").compose(nil, {
+    title = quote and ("reply to " .. quote.author .. " on #" .. n) or ("comment on #" .. n),
+    verb = "comment",
+    scheme = "issue",
+    key = st.repo.slug .. ":" .. n .. ":issue" .. (quote and (":" .. (quote.db or "description")) or ""),
+    initial = initial,
+    submit = function(text)
+      if initial and text == vim.trim(initial) then
+        util.warn("nothing written yet")
+        return false
+      end
+      local res, err = gh.comment(st.git.root, st.repo, n, text)
+      if not res then
+        util.warn("GitHub didn't take the comment: " .. err)
+        return false
+      end
+      sent = true
+      util.notify("commented on #" .. n)
+      return true
+    end,
+    on_close = function()
+      vim.schedule(function()
+        if M.reader then
+          return
+        end
+        M.show(st, { last = sent, row = not sent and row or nil })
+        if sent then
+          -- The comment is on GitHub: fetch the issue again to show it.
+          util.spawn(function()
+            local r2 = M.reader
+            if M.reload(st) and r2 and M.reader == r2 and api.nvim_win_is_valid(r2.win) then
+              pcall(api.nvim_win_set_cursor, r2.win, { r2.starts[#r2.starts], 0 })
+            end
+          end)
+        end
+      end)
+    end,
+  })
+  if c and initial then
+    api.nvim_win_set_cursor(c.win, { api.nvim_buf_line_count(c.buf), 0 })
+    vim.cmd("startinsert")
+  end
+end
+
 M.actions = {
+  comment = { "comment on the issue", function(r) comment(r) end },
+  reply = { "reply, quoting the comment under the cursor", function(r) comment(r, M.entry(r)) end },
   next = { "next comment", function(r) step(r, 1) end },
   prev = { "previous comment", function(r) step(r, -1) end },
   refresh = { "fetch the issue again", function(r)
@@ -330,7 +385,7 @@ M.actions = {
 function M.help_spec()
   return {
     groups = {
-      { "Issue", { "next", "prev", "refresh", "browse", "help", "close" } },
+      { "Issue", { "comment", "reply", "next", "prev", "refresh", "browse", "help", "close" } },
     },
     scopes = { "issue" },
     describe = function(name)
