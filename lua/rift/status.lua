@@ -1076,7 +1076,7 @@ local JJ_NO_INDEX = "jj has no staging area: s squashes into @-, S splits into a
 
 M.actions = {
   stage = { util.by_kind("stage", "squash into @-"), by_vcs(git_stage, jj_squash) },
-  unstage = { util.by_kind("unstage", "undo the last operation"), by_vcs(git_unstage, function(view) ops.undo(view.adapter) end) },
+  unstage = { util.by_kind("unstage", "undo the last jj operation (any, not just rift's)"), by_vcs(git_unstage, function(view) ops.undo(view.adapter) end) },
   discard = { "discard changes", by_vcs(git_discard, jj_discard) },
   stage_all = { util.by_kind("stage everything", "split into a new change"), by_vcs(git_stage_all, jj_split) },
   unstage_all = { util.by_kind("unstage everything", nil), by_vcs(git_unstage_all, nil, JJ_NO_INDEX) },
@@ -1107,8 +1107,8 @@ M.actions = {
   log = { "commit graph", function(view) require("rift.screen").go("log", view.adapter) end },
   branches = { "branches and remotes", function(view) require("rift.screen").go("branches", view.adapter) end },
   shelf = { util.shelf_name, function(view) require("rift.screen").go("shelf", view.adapter) end },
-  push = { "push menu (with fetch and pull)", function(view) require("rift.remote").push_menu(view.adapter) end },
-  fetch = { "fetch and pull menu", function(view) require("rift.remote").fetch_menu(view.adapter) end },
+  push = { util.by_kind("push menu (with fetch and pull)", "push menu (with fetch)"), function(view) require("rift.remote").push_menu(view.adapter) end },
+  fetch = { util.by_kind("fetch and pull menu", "fetch menu"), function(view) require("rift.remote").fetch_menu(view.adapter) end },
   stash = { util.by_kind("stash your changes", nil), function(view) require("rift.shelf").stash(view.adapter) end },
   status = { "status", function(view) M.load(view) end },
 }

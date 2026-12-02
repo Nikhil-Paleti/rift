@@ -64,8 +64,10 @@ function M.lines(spec)
       end
     end
   end
-  for _, extra in ipairs(spec.extra or (spec.groups and {} or { { "]c [c", "next / previous hunk (Vim)" } })) do
-    lines[#lines + 1] = ""
+  for i, extra in ipairs(spec.extra or (spec.groups and {} or { { "]c [c", "next / previous hunk (Vim)" } })) do
+    if i == 1 then
+      lines[#lines + 1] = ""
+    end
     lines[#lines + 1] = "   " .. extra[1] .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(extra[1]))) .. extra[2]
     marks[#marks + 1] = { #lines - 1, 3, 3 + #extra[1], "RiftHelpKey" }
   end
