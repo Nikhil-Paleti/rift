@@ -407,8 +407,20 @@ end
 
 -- Bookmark / branch ----------------------------------------------------------------
 
+--- b in the graph. The prompt starts with the commit's own bookmark; when it has none,
+--- with the nearest one below it (off trunk), so Enter moves that bookmark up onto it.
 function M.bookmark(a, c)
   local default = c.bookmarks and vim.split(c.bookmarks, " ", { trimempty = true })[1] or nil
+  if not default and not c.immutable and a.nearest_bookmark then
+    return util.spawn(function()
+      M.set_bookmark(a, c, a:nearest_bookmark(c.id))
+    end)
+  end
+  M.set_bookmark(a, c, default)
+end
+
+--- Ask for a bookmark / branch name (starting with `default`) and set it at `c`.
+function M.set_bookmark(a, c, default)
   local prompt = a.kind == "jj" and ("Set bookmark at " .. c.short .. ": ") or ("New branch at " .. c.short .. ": ")
   vim.ui.input({ prompt = prompt, default = default }, function(name)
     name = name and vim.trim(name) or ""
