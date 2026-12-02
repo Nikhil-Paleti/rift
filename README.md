@@ -167,7 +167,7 @@ In the branches view (`:RiftBranches` or `3`):
 
 | Key | git | jj |
 | --- | --- | --- |
-| `<CR>` | switch to it (a remote branch gets a tracking local one; asks to carry uncommitted changes over when they'd clash) | `jj new` on it |
+| `<CR>` | switch to it (a remote branch gets a tracking local one; asks to carry uncommitted changes over when they'd clash) | `jj new` on it; the output pane logs it with the new change id (`@ is now kxqpmzlu`) |
 | `e` | switch to it | `jj edit` it |
 | `n` | new branch from the one under the cursor, and switch | new bookmark at `@` (`@-` when `@` is empty) |
 | `R` | rename | rename |

@@ -923,7 +923,15 @@ local cases = {
       local s = H.screen(dir)
       H.screen_goto(s, "⎇ main")
       H.keys("<CR>")
+      H.settle()
       H.eq(jj(dir, "log --no-graph -r main -T commit_id"), jj(dir, "log --no-graph -r @- -T commit_id"))
+      -- The output pane logs it, with the new change's id; so does the note.
+      local id = jj(dir, "log --no-graph -r @ -T 'change_id.shortest(8)'")
+      local e = entries(dir)[#entries(dir)]
+      H.eq("new change on main", e.label)
+      H.eq("@ is now " .. id, e.note)
+      H.contains(H.side_lines(s), "✓ new change on main · @ is now " .. id)
+      H.contains(H.notes, "@ is now " .. id .. ", a new change on top of main")
       -- @ is empty now, so the bookmark goes on @-.
       local asked = H.input("topic", function()
         H.keys("n")

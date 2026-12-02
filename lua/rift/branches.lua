@@ -1241,11 +1241,24 @@ function Branches:checkout()
       if not self:ensure_id(r) then
         return util.warn(r.name .. " is conflicted: resolve it with jj bookmark set first")
       end
-      local res = a:run({ "new", r.id }, true)
-      if res.code ~= 0 then
-        return fail("couldn't start a change on " .. r.name, res)
+      -- Logged like a fetch, so the output pane shows the command and, once
+      -- it's done, the new change @ is on.
+      local _, entry = output.run(a, "new change on " .. r.name, { "new", r.id }, {
+        quiet = true,
+        finish = function(res)
+          if res.code ~= 0 then
+            return nil
+          end
+          local at = a:run({ "log", "--no-graph", "-r", "@", "-T", "change_id.shortest(8)" })
+          local id = vim.trim(at.stdout or "")
+          return id ~= "" and ("@ is now " .. id) or "done"
+        end,
+      })
+      if not entry.ok then
+        util.warn("couldn't start a change on " .. r.name .. ": " .. entry.note)
+        return after()
       end
-      util.notify("started a new change on top of " .. r.name)
+      util.notify(("%s, a new change on top of %s"):format(entry.note, r.name))
       return after()
     end
     if r.kind == "local" then
