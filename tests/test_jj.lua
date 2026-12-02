@@ -311,4 +311,37 @@ return {
       H.ok(count >= 1, "the graph didn't reload on coming back")
     end,
   },
+  {
+    "jj: the commit editor opens and commits without separate snapshots",
+    function()
+      local dir = H.jj_repo()
+      local v = H.status(dir)
+      local util = require("rift.util")
+      local real = util.system
+      local snaps = {}
+      util.system = function(cmd, ...)
+        if cmd[1] == "jj" and not vim.tbl_contains(cmd, "--ignore-working-copy") then
+          snaps[#snaps + 1] = table.concat(cmd, " ", 2)
+        end
+        return real(cmd, ...)
+      end
+      local ok, err = pcall(function()
+        H.keys("c")
+        H.settle()
+        local ed = require("rift.editor").current
+        H.ok(ed, "editor opened")
+        H.eq(1, #snaps, "opening: " .. table.concat(snaps, " | "))
+        snaps = {}
+        api.nvim_buf_set_lines(ed.buf, 0, 1, false, { "notes and util" })
+        H.keys("<Esc><C-s>")
+        H.settle()
+        for _, c in ipairs(snaps) do
+          H.ok(not c:match("%-T commit_id$"), "a separate snapshot ran: " .. c)
+        end
+        H.eq("notes and util", H.sh(dir, "jj log --no-graph -r @- -T 'description.first_line()' 2>/dev/null"))
+      end)
+      util.system = real
+      assert(ok, err)
+    end,
+  },
 }
