@@ -250,7 +250,8 @@ most `pr.limit` (50) rows:
 you typed, and `#123` opens that issue.
 
 An issue opens in a window with its description and comments, oldest first.
-c comments on it, r replies quoting the comment under the cursor, ]] [[
+c comments on it, r replies quoting the comment under the cursor, x closes
+it as completed or not planned (it asks which) or reopens it, ]] [[
 move between comments, R fetches it again, gx opens it on GitHub, ? lists
 the keys and q closes. An unsent comment is kept when you cancel. Keys live in `keymaps.issue`.
 

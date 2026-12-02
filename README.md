@@ -319,6 +319,7 @@ first. There:
 | --- | --- |
 | `c` | comment on the issue |
 | `r` | reply, quoting the comment under the cursor |
+| `x` | close as completed or not planned (it asks which), or reopen a closed one |
 | `]]` `[[` | next / previous comment |
 | `R` | fetch the issue again |
 | `gx` | open it on GitHub |
@@ -355,7 +356,7 @@ require("rift").setup({
     pr = { ["]t"] = "next_thread", S = "submit", gx = "browse" --[[ … ]] },
     pr_diff = { ["n c"] = "comment", ["x c"] = "comment", ["n R"] = "resolve" --[[ … ]] },
     pr_conversation = { c = "comment", r = "reply", q = "close" --[[ … ]] },
-    issue = { c = "comment", r = "reply", q = "close" --[[ … ]] },
+    issue = { c = "comment", r = "reply", x = "state", q = "close" --[[ … ]] },
   },
 })
 ```

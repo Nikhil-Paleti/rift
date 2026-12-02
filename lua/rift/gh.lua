@@ -455,4 +455,10 @@ function M.issue(root, repo, number)
   }
 end
 
+--- Close an issue ("completed" or "not_planned") or reopen it (reason nil).
+function M.set_issue_state(root, repo, number, reason)
+  local body = reason and { state = "closed", state_reason = reason } or { state = "open" }
+  return M.api(root, repo, { "--method", "PATCH", ("repos/%s/issues/%d"):format(repo.slug, number) }, body)
+end
+
 return M

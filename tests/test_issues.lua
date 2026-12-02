@@ -336,12 +336,62 @@ return {
     end,
   },
   {
+    "x closes the issue as completed or not planned, after asking which; on a closed one it reopens",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_issue(d)
+      local r = open_issue(dir, d)
+      local real, offered, wants = vim.ui.select, {}, { "not planned", false, "Reopen" }
+      vim.ui.select = function(items, _, cb)
+        local labels = {}
+        for _, it in ipairs(items) do
+          labels[#labels + 1] = it.label
+        end
+        offered[#offered + 1] = labels
+        local want = table.remove(wants, 1)
+        for _, it in ipairs(items) do
+          if want and it.label:find(want, 1, true) then
+            return cb(it)
+          end
+        end
+        cb(nil)
+      end
+      local ok, err = pcall(function()
+        write_issue(d, { state = "CLOSED", reason = "NOT_PLANNED" })
+        H.keys("x")
+        local body, log = sent(d, "closed #12 as not planned")
+        H.eq({ "Close #12 as completed", "Close #12 as not planned" }, offered[1])
+        H.contains(log, "CALL api --hostname ghe.example.com --method PATCH repos/acme/widget/issues/12 --input -")
+        H.eq({ state = "closed", state_reason = "not_planned" }, body)
+        H.settle()
+        H.contains(text(r), "not planned · bug")
+        -- Esc in the menu changes nothing.
+        local before = calls(d)
+        H.keys("x")
+        H.settle()
+        H.eq(before, calls(d))
+        -- Closed: x offers only reopening.
+        write_issue(d)
+        H.keys("x")
+        body = sent(d, "reopened #12")
+        H.eq({ "Reopen #12" }, offered[3])
+        H.eq({ state = "open" }, body)
+        H.settle()
+        H.contains(text(r), "open · bug")
+      end)
+      vim.ui.select = real
+      reset_gh()
+      assert(ok, err)
+    end,
+  },
+  {
     "? lists the issue keys",
     function()
       local lines = require("rift.help").lines(require("rift.issues").help_spec())
       H.contains(lines, "Issue")
       H.contains(lines, "open the issue on GitHub")
       H.contains(lines, "reply, quoting the comment under the cursor")
+      H.contains(lines, "close the issue (completed or not planned), or reopen it")
       H.contains(lines, "fetch the issue again")
     end,
   },
