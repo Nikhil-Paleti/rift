@@ -39,6 +39,36 @@ local function open_right(v, pattern, lnum)
   api.nvim_win_set_cursor(v.wins.right, { lnum, 0 })
 end
 
+--- The jj commands rift starts while `fn` runs (and rift settles), as argument strings
+--- without the global flags.
+local function jj_calls(fn)
+  local calls, real = {}, vim.system
+  vim.system = function(cmd, ...)
+    if cmd[1] == "jj" then
+      local args = {}
+      for i = 2, #cmd do
+        local x = cmd[i]
+        if x == "-R" then
+          args.skip = true
+        elseif args.skip then
+          args.skip = nil
+        elseif not x:match("^%-%-no%-pager$") and not x:match("^%-%-color=") and x ~= "--ignore-working-copy" then
+          args[#args + 1] = x
+        end
+      end
+      calls[#calls + 1] = table.concat(args, " ")
+    end
+    return real(cmd, ...)
+  end
+  local ok, err = pcall(function()
+    fn()
+    H.settle()
+  end)
+  vim.system = real
+  assert(ok, err)
+  return calls
+end
+
 local function stub_input(answer)
   local real = vim.ui.input
   vim.ui.input = function(_, cb)
@@ -683,6 +713,55 @@ return {
       H.keys("<C-s>")
       H.eq("Tidy util", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
       H.eq({ "parent A notes.txt", "parent M src/util.lua" }, sections(v))
+    end,
+  },
+  {
+    "jj: the status loads @, @- and their files with one jj call",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      vim.cmd("cd " .. vim.fn.fnameescape(dir))
+      local calls = jj_calls(function()
+        vim.cmd("Rift")
+      end)
+      local v = H.view()
+      H.eq({ "parent A src/new.lua", "wc A notes.txt", "wc M src/util.lua" }, sections(v))
+      local loads = vim.tbl_filter(function(c)
+        return not c:match("^file show")
+      end, calls)
+      H.eq(1, #loads, "jj calls: " .. table.concat(calls, " | "))
+      -- Line counts come from the same call.
+      for _, f in ipairs(v.files) do
+        if f.path == "src/util.lua" then
+          H.eq(1, f.added)
+          H.eq(1, f.removed)
+        end
+      end
+    end,
+  },
+  {
+    "jj: a merge @ lists its files against its first parent",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.sh(dir, "jj commit -m wip 2>/dev/null")
+      -- @ becomes a merge of the feature work and main.
+      H.sh(dir, "jj new @- main 2>/dev/null")
+      H.write(dir, "merge.txt", "m\n")
+      local v = H.status(dir)
+      local wc = {}
+      for _, f in ipairs(v.files) do
+        if f.section == "wc" then
+          wc[#wc + 1] = f.status .. " " .. f.path
+        end
+      end
+      table.sort(wc)
+      -- Against the first parent (the feature work), main's README change shows too.
+      H.eq({ "A merge.txt", "M README.md" }, wc)
     end,
   },
 }
