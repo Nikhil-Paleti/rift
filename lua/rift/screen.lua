@@ -157,6 +157,26 @@ function Screen:create_layout()
   screens[self.tab] = self
   self:install_keys()
   self:install_autocmds()
+  local hintbar = require("rift.hintbar")
+  hintbar.attach(self.tab, function()
+    return hintbar.format(self:hint_keys())
+  end)
+end
+
+--- The hint bar's keys: winbar_keys with ? first, so a narrow bar keeps it.
+function Screen:hint_keys()
+  local list, help = {}, nil
+  for _, kv in ipairs(self:winbar_keys()) do
+    if kv[1] == "?" then
+      help = kv
+    else
+      list[#list + 1] = kv
+    end
+  end
+  if help then
+    table.insert(list, 1, help)
+  end
+  return list
 end
 
 function Screen:run(name)
@@ -294,27 +314,9 @@ function Screen:set_winbar()
   if not api.nvim_win_is_valid(self.win) then
     return
   end
-  local function k(lhs, text)
-    return "%#RiftKey#" .. lhs .. "%#RiftDim# " .. text
-  end
-  local list = self:winbar_keys()
-  local room = api.nvim_win_get_width(self.win) - vim.fn.strdisplaywidth(self.title .. self.adapter.name) - 8
-  local function width(l)
-    local n = 0
-    for _, kv in ipairs(l) do
-      n = n + vim.fn.strdisplaywidth(kv[1] .. " " .. kv[2]) + 2
-    end
-    return n
-  end
-  -- Drop keys from the middle until they fit; `?` stays.
-  while #list > 1 and width(list) > room do
-    table.remove(list, #list - 1)
-  end
-  local keys = {}
-  for _, kv in ipairs(list) do
-    keys[#keys + 1] = k(kv[1], kv[2])
-  end
-  vim.wo[self.win].winbar = "%#RiftWinbarRev# " .. self.title .. "%#RiftWinbarSep# │ %#RiftWinbarPath#" .. self.adapter.name .. "%=" .. table.concat(keys, "  ") .. " "
+  -- The title stays up here; the keys are in the hint bar at the bottom.
+  vim.wo[self.win].winbar = "%#RiftWinbarRev# " .. self.title .. "%#RiftWinbarSep# │ %#RiftWinbarPath#" .. self.adapter.name
+  require("rift.hintbar").update(self.tab)
 end
 
 --- Fit right-aligned chunks after `chunks` in the list window: shorten the

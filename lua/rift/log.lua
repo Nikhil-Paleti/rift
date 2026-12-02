@@ -164,6 +164,25 @@ function Log:create_layout()
   logs[self.tab] = self
   self:install_keys()
   self:install_autocmds()
+  local hintbar = require("rift.hintbar")
+  hintbar.attach(self.tab, function()
+    return hintbar.format(self:hint_keys())
+  end)
+end
+
+--- The hint bar's keys, ? first so a narrow bar keeps it.
+function Log:hint_keys()
+  local info = self.info or {}
+  local jj = self.adapter.kind == "jj"
+  local list = { { "?", "keys" }, { "⏎", "diff" }, { "e", "edit" } }
+  if self.state then
+    vim.list_extend(list, { { "C", "finish" }, { "A", "abort" } })
+  end
+  if jj then
+    vim.list_extend(list, { { "n", "new on it" }, { "N", "insert after" } })
+  end
+  vim.list_extend(list, { { "d", "describe" }, { "s", "squash" }, { "r", "rebase" }, { "c", "cherry-pick" }, { "b", jj and "bookmark" or "branch" }, { ".", "more" }, { "W", info.all and "this branch" or "all history" } })
+  return list
 end
 
 function Log:install_keys()
@@ -561,11 +580,9 @@ function Log:set_winbar()
   end
   local info = self.info or {}
   local scope = info.revs and util.sl_escape(info.revs) or info.base and ("since " .. util.sl_escape(info.trunk)) or info.all and "all history" or ""
-  vim.wo[self.win].winbar = "%#RiftWinbarRev# log%#RiftWinbarSep# │ %#RiftWinbarPath#"
-    .. scope
-    .. "%="
-    .. table.concat({ k("⏎", "diff"), k("e", "edit"), k(".", "more"), k("W", info.all and "branch" or "all"), k("?", "keys") }, "  ")
-    .. " "
+  -- The scope stays up here; the keys are in the hint bar at the bottom.
+  vim.wo[self.win].winbar = "%#RiftWinbarRev# log%#RiftWinbarSep# │ %#RiftWinbarPath#" .. scope
+  require("rift.hintbar").update(self.tab)
 end
 
 -- Preview -------------------------------------------------------------------------------------

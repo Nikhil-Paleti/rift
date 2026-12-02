@@ -483,25 +483,25 @@ function M.hints(view, win)
   if in_diff then
     local f = view.files[view.current or 0]
     if f and f.section == "conflicts" then
-      return bar({ k("co", "ours"), k("ct", "theirs"), k("cb", "both"), k("c0", "neither"), k("]x", "next conflict"), k("gr", "mark resolved"), k("g?", "keys") })
+      return bar({ k("g?", "keys"), k("co", "ours"), k("ct", "theirs"), k("cb", "both"), k("c0", "neither"), k("]x", "next conflict"), k("gr", "mark resolved") })
     end
     if jj then
-      return bar({ k("v s", "squash lines"), k("v S", "split lines"), k("v m", "move lines"), k("v x", "discard lines"), k("<leader>s", "squash hunk"), k("]c [c", "hunks"), k("<leader>e", "panel"), k("g?", "keys") })
+      return bar({ k("g?", "keys"), k("v s", "squash lines"), k("v S", "split lines"), k("v m", "move lines"), k("v x", "discard lines"), k("<leader>s", "squash hunk"), k("]c [c", "hunks"), k("<leader>e", "panel") })
     end
-    return bar({ k("v s", "stage lines"), k("v u", "unstage lines"), k("v x", "discard lines"), k("<leader>s", "stage hunk"), k("]c [c", "hunks"), k("<leader>e", "panel"), k("g?", "keys") })
+    return bar({ k("g?", "keys"), k("v s", "stage lines"), k("v u", "unstage lines"), k("v x", "discard lines"), k("<leader>s", "stage hunk"), k("]c [c", "hunks"), k("<leader>e", "panel") })
   end
   local n = #M.marked(view)
   if n > 0 then
     local marked = "%#RiftAccent#● %#RiftStrong#" .. n .. " marked%#RiftDim#"
     if jj then
-      return bar({ marked, k("s", "squash them"), k("S", "split them"), k("m", "move them"), k("x", "discard them"), k("t", "mark more"), k("T", "clear") })
+      return bar({ k("?", "keys"), marked, k("s", "squash them"), k("S", "split them"), k("m", "move them"), k("x", "discard them"), k("t", "mark more"), k("T", "clear") })
     end
-    return bar({ marked, k("s", "stage them"), k("u", "unstage them"), k("x", "discard them"), k("t", "mark more"), k("T", "clear") })
+    return bar({ k("?", "keys"), marked, k("s", "stage them"), k("u", "unstage them"), k("x", "discard them"), k("t", "mark more"), k("T", "clear") })
   end
   if jj then
-    return bar({ k("s", "squash"), k("S", "split"), k("m", "move"), k("t", "mark"), k("c", "commit"), k("d", "describe"), k("n", "new"), k("P", "push"), k("F", "fetch"), k("?", "keys") })
+    return bar({ k("?", "keys"), k("s", "squash"), k("S", "split"), k("m", "move"), k("t", "mark"), k("c", "commit"), k("d", "describe"), k("n", "new"), k("P", "push"), k("F", "fetch") })
   end
-  return bar({ k("s", "stage"), k("u", "unstage"), k("t", "mark"), k("x", "discard"), k("c", "commit"), k("a", "amend"), k("P", "push"), k("F", "fetch / pull"), k("?", "keys") })
+  return bar({ k("?", "keys"), k("s", "stage"), k("u", "unstage"), k("t", "mark"), k("x", "discard"), k("c", "commit"), k("a", "amend"), k("P", "push"), k("F", "fetch / pull") })
 end
 
 -- Diff windows -----------------------------------------------------------------------

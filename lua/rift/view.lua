@@ -102,93 +102,20 @@ function View:create_layout()
   views[self.tab] = self
   self:install_panel_keys()
   self:install_autocmds()
-  self:open_hints()
+  require("rift.hintbar").attach(self.tab, function(focus)
+    return require("rift.panel").hints(self, focus)
+  end)
 end
 
--- The hint bar ---------------------------------------------------------------------
--- One line across the bottom of the rift tab, just above Neovim's statusline, with the
--- keys for the window you're in. It's a real window (a float would hide the last line
--- of each pane), and focus never stays in it.
+-- The hint bar (rift.hintbar): the keys for the window you're in, at the bottom.
 
-local HINTS_NS = api.nvim_create_namespace("rift_hints")
-
-function View:open_hints()
-  if self.wins.hints and api.nvim_win_is_valid(self.wins.hints) then
-    return
-  end
-  if not (self.hints_buf and api.nvim_buf_is_valid(self.hints_buf)) then
-    self.hints_buf = scratch("rift://hints/" .. self.tab)
-    self.scratch_bufs[#self.scratch_bufs + 1] = self.hints_buf
-    vim.bo[self.hints_buf].modifiable = false
-  end
-  local cur = api.nvim_get_current_win()
-  self.moving_hints = true
-  vim.cmd("botright 1split")
-  local win = api.nvim_get_current_win()
-  self.wins.hints = win
-  api.nvim_win_set_buf(win, self.hints_buf)
-  set_wo(win, {
-    number = false,
-    relativenumber = false,
-    signcolumn = "no",
-    foldcolumn = "0",
-    statuscolumn = "",
-    cursorline = false,
-    wrap = false,
-    spell = false,
-    list = false,
-    winbar = "",
-    winfixheight = true,
-    winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal",
-  })
-  api.nvim_win_set_height(win, 1)
-  if api.nvim_win_is_valid(cur) then
-    api.nvim_set_current_win(cur)
-  end
-  self.moving_hints = false
-  self:update_hints()
+function View:update_hints()
+  require("rift.hintbar").update(self.tab)
 end
 
 --- Put the hint bar back at the very bottom, after a split opened below it.
 function View:hints_to_bottom()
-  local win = self.wins.hints
-  if win and api.nvim_win_is_valid(win) then
-    self.moving_hints = true
-    pcall(api.nvim_win_close, win, true)
-    self.moving_hints = false
-  end
-  self.wins.hints = nil
-  self:open_hints()
-end
-
-function View:update_hints()
-  local win = self.wins and self.wins.hints
-  if not (win and api.nvim_win_is_valid(win) and self.hints_buf) then
-    return
-  end
-  -- The window you're in: the last one WinEnter saw (rift moves buffers around in
-  -- other windows, which briefly makes them current).
-  local focus = self.focus_win
-  if not (focus and api.nvim_win_is_valid(focus)) then
-    focus = api.nvim_get_current_win()
-  end
-  -- Too wide: cut from the end, so the first keys always show.
-  local fmt = (require("rift.panel").hints(self, focus) or "") .. "%<"
-  local ok, r = pcall(api.nvim_eval_statusline, fmt, { winid = win, highlights = true, maxwidth = api.nvim_win_get_width(win) })
-  if not ok then
-    return
-  end
-  local buf = self.hints_buf
-  vim.bo[buf].modifiable = true
-  api.nvim_buf_set_lines(buf, 0, -1, false, { r.str })
-  vim.bo[buf].modifiable = false
-  api.nvim_buf_clear_namespace(buf, HINTS_NS, 0, -1)
-  for i, h in ipairs(r.highlights or {}) do
-    local stop = r.highlights[i + 1] and r.highlights[i + 1].start or #r.str
-    if h.group and h.group ~= "" and stop > h.start then
-      pcall(api.nvim_buf_set_extmark, buf, HINTS_NS, 0, h.start, { end_col = stop, hl_group = h.group })
-    end
-  end
+  require("rift.hintbar").to_bottom(self.tab)
 end
 
 function View:open_panel()
@@ -212,9 +139,8 @@ function View:open_panel()
     winfixwidth = true,
     winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal,SignColumn:RiftNormal,WinBar:RiftNormal,WinBarNC:RiftNormal",
   })
-  if self.wins.hints and api.nvim_win_is_valid(self.wins.hints) then
-    self:hints_to_bottom()
-  end
+  -- Back from <leader>b: the bar goes back under everything, full width.
+  self:hints_to_bottom()
   vim.cmd("wincmd =")
   api.nvim_win_set_width(win, o.width)
 end
@@ -395,39 +321,10 @@ function View:install_autocmds()
       end
     end,
   })
-  -- The bar follows focus, and never keeps it.
-  api.nvim_create_autocmd("WinEnter", {
-    group = group,
-    callback = function()
-      if api.nvim_get_current_tabpage() ~= self.tab or self.moving_hints then
-        return
-      end
-      if api.nvim_get_current_win() == self.wins.hints then
-        vim.schedule(function()
-          if api.nvim_get_current_win() == self.wins.hints then
-            vim.cmd("wincmd p")
-          end
-        end)
-        return
-      end
-      self.focus_win = api.nvim_get_current_win()
-      self:update_hints()
-    end,
-  })
-  api.nvim_create_autocmd("VimResized", {
-    group = group,
-    callback = function()
-      self:update_hints()
-    end,
-  })
   api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(ev)
       local win = tonumber(ev.match)
-      if win == self.wins.hints then
-        self.wins.hints = nil
-        return
-      end
       if self.closing or self.cleaned or self.toggling_panel then
         return
       end

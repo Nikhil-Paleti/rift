@@ -398,7 +398,7 @@ return {
     "the hint bar sits at the bottom, follows focus and never keeps it",
     function()
       local v = H.status(H.git_repo())
-      local bar = v.wins.hints
+      local bar = require("rift.hintbar").win()
       H.ok(bar and vim.api.nvim_win_is_valid(bar), "hint bar open")
       H.eq(1, vim.api.nvim_win_get_height(bar))
       H.eq("", vim.wo[v.wins.panel].winbar, "no keys over the panel")
@@ -424,7 +424,7 @@ return {
       table.sort(rows, function(x, y)
         return x[2] > y[2]
       end)
-      H.eq(v.wins.hints, rows[1][1], "the bar is the lowest window")
+      H.eq(require("rift.hintbar").win(), rows[1][1], "the bar is the lowest window")
       vim.cmd("stopinsert")
       H.keys("<Esc>q")
     end,
