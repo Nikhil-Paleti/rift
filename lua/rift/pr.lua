@@ -525,10 +525,20 @@ local function line_at(pos, row)
   return lo
 end
 
---- Draw the comment blocks of both sides, and a blank band of the same height
---- on the other side at the same spot, so a comment doesn't push the lines
---- below it out of line with the other side. Within one spot the left side's
---- blocks come first, then the right side's, each facing blank lines.
+--- A row that looks like the diff's own filler in `win`: its fill character
+--- across the window, in DiffDelete.
+local function filler_line(win)
+  local fc = api.nvim_get_option_value("fillchars", { win = win })
+  local ch = fc:match("diff:([^,]+)") or "-"
+  return { { ch:rep(api.nvim_win_get_width(win)), "DiffDelete" } }
+end
+
+--- Draw the comment blocks of both sides, and a band of the same height on
+--- the other side at the same spot, so a comment doesn't push the lines below
+--- it out of line with the other side. Within one spot the left side's blocks
+--- come first, then the right side's, each facing blank lines. A comment on
+--- lines only one side has (an added block) faces the other side's filler, so
+--- its band there is drawn as more filler: the whole block then lines up.
 --- `blocks[side]` is a list of { row = 0-based row it hangs under, virt = lines }.
 local function align(v, bufs, blocks)
   local wins = { LEFT = v.wins.left, RIGHT = v.wins.right }
@@ -547,10 +557,11 @@ local function align(v, bufs, blocks)
   end
   -- Spots on each side, by the row they hang under: the left side's lines
   -- (its own or blank), then the right side's.
+  -- Bands that fall inside the other side's filler come last, next to it.
   local spots = { LEFT = {}, RIGHT = {} }
   local function spot(side, row)
     local key = row < 0 and "above" or row
-    spots[side][key] = spots[side][key] or { row = math.max(row, 0), above = row < 0, LEFT = {}, RIGHT = {} }
+    spots[side][key] = spots[side][key] or { row = math.max(row, 0), above = row < 0, LEFT = {}, RIGHT = {}, fill = {} }
     return spots[side][key]
   end
   for _, side in ipairs({ "LEFT", "RIGHT" }) do
@@ -559,16 +570,21 @@ local function align(v, bufs, blocks)
       vim.list_extend(spot(side, b.row)[side], b.virt)
       if paired then
         local at = pos[side][b.row + 1]
-        local s = spot(other, line_at(pos[other], at) - 1)
+        local l = line_at(pos[other], at)
+        local s = spot(other, l - 1)
+        -- Not right under a line of the other side: inside its filler.
+        local in_filler = (pos[other][l] or 0) < at
+        local list = in_filler and s.fill or s[side]
+        local row = in_filler and filler_line(wins[other]) or {}
         for _ = 1, #b.virt do
-          s[side][#s[side] + 1] = {}
+          list[#list + 1] = row
         end
       end
     end
   end
   for side, buf in pairs(bufs) do
     for _, s in pairs(spots[side]) do
-      local virt = vim.list_extend(vim.list_extend({}, s.LEFT), s.RIGHT)
+      local virt = vim.list_extend(vim.list_extend(vim.list_extend({}, s.LEFT), s.RIGHT), s.fill)
       api.nvim_buf_set_extmark(buf, ns, s.row, 0, { virt_lines = virt, virt_lines_above = s.above, priority = 20 })
     end
   end

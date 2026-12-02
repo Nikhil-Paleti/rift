@@ -163,8 +163,8 @@ local function virt_text(buf)
 end
 
 --- What `win` shows, top to bottom, one entry per screen row: the diff's filler
---- as "~", rift's comment lines as their text ("" for a blank band) and the
---- buffer's own lines as "|" and the line.
+--- as "~" (rift's rows drawn to look like it too), rift's comment lines as
+--- their text ("" for a blank band) and the buffer's own lines as "|" and the line.
 local function screen_rows(win)
   local buf = api.nvim_win_get_buf(win)
   local above, below = {}, {}
@@ -174,7 +174,7 @@ local function screen_rows(win)
     for _, vl in ipairs(d.virt_lines or {}) do
       local s = {}
       for _, chunk in ipairs(vl) do
-        s[#s + 1] = chunk[1]
+        s[#s + 1] = chunk[2] == "DiffDelete" and "~" or chunk[1]
       end
       at[m[2] + 1] = at[m[2] + 1] or {}
       table.insert(at[m[2] + 1], table.concat(s))
@@ -336,6 +336,33 @@ return {
         H.eq("", left[row_of(right, text)], text .. " faces a blank line\n" .. both)
       end
       H.eq("", right[row_of(left, "Old header")], "the left side's comment faces a blank line too\n" .. both)
+      reset_gh()
+    end,
+  },
+  {
+    "a comment on added lines faces filler on the other side, so the whole block lines up",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      H.write(dir, "src/app.lua", "local M = {}\n-- one\n-- two\n-- three\nfunction M.run()\n  return 2\nend\nreturn M\n")
+      H.sh(dir, "git commit -qm f4 -- src/app.lua")
+      write_pr(d, dir, {
+        threads = {
+          thread("T1", { path = "src/app.lua", line = 3, comments = { comment("C1", 101, "alice", "Why two?"), comment("C2", 102, "bob", "Two is plenty.") } }),
+        },
+      })
+      local v = open_pr(dir, d)
+      open_file(v, "app.lua")
+      local left, right = screen_rows(v.wins.left), screen_rows(v.wins.right)
+      local both = "left:\n" .. table.concat(left, "\n") .. "\nright:\n" .. table.concat(right, "\n")
+      local first, last = row_of(right, "|-- one"), row_of(right, "|-- three")
+      H.eq(row_of(right, "|-- two") + 1, row_of(right, "alice"), "the comment hangs under its line\n" .. both)
+      for i = first, last do
+        H.eq("~", left[i], ("row %d of the added block faces filler\n"):format(i) .. both)
+      end
+      for _, text in ipairs({ "|local M = {}", "|function M.run()", "|return M" }) do
+        H.eq(row_of(left, text), row_of(right, text), text .. " is on the same row on both sides\n" .. both)
+      end
+      H.eq(#left, #right, "both sides are as tall\n" .. both)
       reset_gh()
     end,
   },
