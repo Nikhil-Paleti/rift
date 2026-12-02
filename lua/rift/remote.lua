@@ -70,10 +70,28 @@ function M.git_branch(a, name)
   return b
 end
 
-local function run(a, label, args, kind)
-  local res = output.run(a, label, args, { kind = kind })
+local function run(a, label, args, kind, env)
+  local res = output.run(a, label, args, { kind = kind, env = env })
   after()
   return res
+end
+
+--- Git settings for a fetch of a few named branches, passed in the
+--- environment so they reach the git that jj runs too:
+---   remote.<rem>.tagOpt=--no-tags  jj's fetch otherwise follows tags, and a
+---     monorepo's remote lists every tag it has on every fetch (150k tags made
+---     one bookmark's fetch take 8 to 29 s instead of 0.1 s)
+---   maintenance.auto / gc.auto off  so a fetch never waits on a gc of the repo
+--- Settings already in GIT_CONFIG_COUNT stay.
+function M.fetch_env(rem)
+  local n = tonumber(vim.env.GIT_CONFIG_COUNT or "") or 0
+  local env = {}
+  for _, kv in ipairs({ { "remote." .. rem .. ".tagOpt", "--no-tags" }, { "maintenance.auto", "false" }, { "gc.auto", "0" } }) do
+    env["GIT_CONFIG_KEY_" .. n], env["GIT_CONFIG_VALUE_" .. n] = kv[1], kv[2]
+    n = n + 1
+  end
+  env.GIT_CONFIG_COUNT = tostring(n)
+  return env
 end
 
 -- git ----------------------------------------------------------------------------------
@@ -321,12 +339,12 @@ end
 --- remote with tens of thousands of branches this is one ref, not all of them.
 function M.fetch_branch(a, rem, branch)
   if a.kind == "jj" then
-    return run(a, ("fetch %s@%s"):format(branch, rem), { "git", "fetch", "-b", "exact:" .. branch, "--remote", "exact:" .. rem }, "fetch")
+    return run(a, ("fetch %s@%s"):format(branch, rem), { "git", "fetch", "-b", "exact:" .. branch, "--remote", "exact:" .. rem }, "fetch", M.fetch_env(rem))
   end
   -- An explicit refspec, so the remote-tracking ref moves even when the
   -- remote's fetch config is narrowed.
   local spec = ("+refs/heads/%s:refs/remotes/%s/%s"):format(branch, rem, branch)
-  return run(a, ("fetch %s/%s"):format(rem, branch), { "fetch", "--no-tags", rem, spec }, "fetch")
+  return run(a, ("fetch %s/%s"):format(rem, branch), { "fetch", "--no-tags", rem, spec }, "fetch", M.fetch_env(rem))
 end
 
 -- What F fetches --------------------------------------------------------------------------
@@ -458,6 +476,7 @@ local function git_fetch_names(a, rem, names)
   local label = ("fetch %s: %s"):format(rem, count(#names, "branch"))
   output.run(a, label, args(), {
     kind = "fetch",
+    env = M.fetch_env(rem),
     retry = function(res, notes)
       local missing = (res.stderr or ""):match("couldn't find remote ref refs/heads/(%S+)")
       if not missing then
@@ -494,7 +513,7 @@ function M.fetch(a)
       for _, n in ipairs(names) do
         vim.list_extend(args, { "-b", "exact:" .. n.branch })
       end
-      output.run(a, ("fetch %s: %s"):format(rem, count(#names, "bookmark")), args, { kind = "fetch" })
+      output.run(a, ("fetch %s: %s"):format(rem, count(#names, "bookmark")), args, { kind = "fetch", env = M.fetch_env(rem) })
     else
       git_fetch_names(a, rem, names)
     end

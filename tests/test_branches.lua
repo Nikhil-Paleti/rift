@@ -845,6 +845,42 @@ local cases = {
     end,
   },
   {
+    "jj and git: f fetches the branch without listing the remote's tags",
+    function()
+      for _, kind in ipairs({ "jj", "git" }) do
+        local dir = kind == "jj" and H.jj_repo() or H.git_repo()
+        local bare = H.bare_remote(dir, kind == "jj")
+        H.sh(dir, "git push -q origin main feature")
+        if kind == "jj" then
+          jj(dir, "git fetch")
+        else
+          H.sh(dir, "git fetch -q origin")
+        end
+        -- The remote gains a commit on feature and a tag on it.
+        local other = H.tmpdir("other")
+        H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m more"
+          .. " && git tag v9 && git push -q origin feature v9")
+        local s = H.screen(dir)
+        H.screen_goto(s, "⎇ feature")
+        H.keys("f")
+        H.settle()
+        local e = entries(dir)[#entries(dir)]
+        H.ok(e and e.ok, kind .. ": the fetch ran")
+        H.eq(H.sh(bare, "git rev-parse feature"), H.sh(dir, "git rev-parse refs/remotes/origin/feature"))
+        H.eq("", H.sh(dir, "git tag -l v9"), kind .. ": the tag stayed on the remote")
+        pcall(H.reset)
+      end
+      -- Settings the user already passes in the environment stay first.
+      vim.env.GIT_CONFIG_COUNT = "1"
+      local env = require("rift.remote").fetch_env("up")
+      vim.env.GIT_CONFIG_COUNT = nil
+      H.eq("4", env.GIT_CONFIG_COUNT)
+      H.eq("remote.up.tagOpt", env.GIT_CONFIG_KEY_1)
+      H.eq("--no-tags", env.GIT_CONFIG_VALUE_1)
+      H.eq(nil, env.GIT_CONFIG_KEY_0)
+    end,
+  },
+  {
     "jj: <CR> starts a change on a bookmark, n makes one at @, D deletes",
     function()
       local dir = H.jj_repo()
