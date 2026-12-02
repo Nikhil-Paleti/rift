@@ -335,4 +335,124 @@ function M.set_resolved(root, repo, thread_id, resolved)
   return graphql(root, repo, resolved and RESOLVE or UNRESOLVE, { id = thread_id })
 end
 
+-- Issues ---------------------------------------------------------------------
+
+local ISSUE_SEARCH = [[
+query IssueSearch($q: String!, $first: Int!) {
+  search(query: $q, type: ISSUE, first: $first) {
+    issueCount
+    nodes {
+      ... on Issue {
+        number title state stateReason body updatedAt
+        author { login }
+        comments { totalCount }
+        labels(first: 10) { nodes { name } }
+      }
+    }
+  }
+}]]
+
+local function labels_of(x)
+  local out = {}
+  for _, l in ipairs(x.labels and x.labels.nodes or {}) do
+    out[#out + 1] = l.name
+  end
+  return out
+end
+
+--- "COMPLETED" -> "completed", "NOT_PLANNED" -> "not planned".
+local function reason_of(r)
+  return r and r ~= "" and (r:lower():gsub("_", " ")) or nil
+end
+
+--- Issues matching a GitHub search, most recently updated first; like
+--- M.search but with `is:issue`, so PRs stay out.
+---@return table? issues { number, title, author, state, reason, labels, comments, updated_at, body }
+---@return string|integer err_or_total total matches on success
+function M.search_issues(root, repo, q, limit)
+  local query = ("repo:%s is:issue %s sort:updated-desc"):format(repo.slug, vim.trim(q or ""))
+  query = query:gsub("%s+", " ")
+  limit = math.max(1, math.min(100, limit or (config.options.pr or {}).limit or 50))
+  local data, err = graphql(root, repo, ISSUE_SEARCH, { q = query, first = limit })
+  if not data then
+    return nil, err
+  end
+  local search = data.search or {}
+  local out = {}
+  for _, x in ipairs(search.nodes or {}) do
+    if x.number then
+      out[#out + 1] = {
+        number = x.number,
+        title = x.title or "",
+        author = x.author and x.author.login or "ghost",
+        state = (x.state or "OPEN"):lower(),
+        reason = reason_of(x.stateReason),
+        labels = labels_of(x),
+        comments = x.comments and x.comments.totalCount or 0,
+        updated_at = x.updatedAt,
+        body = x.body or "",
+      }
+    end
+  end
+  return out, search.issueCount or #out
+end
+
+local ISSUE_QUERY = [[
+query IssueView($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      number title url state stateReason body createdAt
+      author { login }
+      labels(first: 20) { nodes { name } }
+      assignees(first: 10) { nodes { login } }
+      comments(last: 100) {
+        totalCount
+        nodes { id databaseId body createdAt author { login } }
+      }
+    }
+  }
+}]]
+
+--- One issue with its comments (the newest 100).
+function M.issue(root, repo, number)
+  local data, err = graphql(root, repo, ISSUE_QUERY, { owner = repo.owner, name = repo.name, number = number })
+  if not data then
+    return nil, err
+  end
+  local x = data.repository and data.repository.issue
+  if not x then
+    return nil, ("no issue #%d in %s"):format(number, repo.slug)
+  end
+  local comments = {}
+  for _, c in ipairs(x.comments and x.comments.nodes or {}) do
+    comments[#comments + 1] = {
+      id = c.id,
+      db = c.databaseId,
+      body = c.body or "",
+      author = c.author and c.author.login or "ghost",
+      created = c.createdAt,
+    }
+  end
+  local assignees = {}
+  for _, a in ipairs(x.assignees and x.assignees.nodes or {}) do
+    assignees[#assignees + 1] = a.login
+  end
+  return {
+    number = x.number,
+    title = x.title or "",
+    url = x.url,
+    state = (x.state or "OPEN"):lower(),
+    reason = reason_of(x.stateReason),
+    body = x.body or "",
+    created = x.createdAt,
+    author = x.author and x.author.login or "ghost",
+    viewer = data.viewer and data.viewer.login,
+    labels = labels_of(x),
+    assignees = assignees,
+    comments = comments,
+    total_comments = x.comments and x.comments.totalCount or #comments,
+  }
+end
+
 return M

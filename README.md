@@ -76,6 +76,7 @@ Needs Neovim 0.10+, and `git` and/or `jj` on your PATH. Optional:
 | `:RiftBranches` | branches (jj: bookmarks) and remotes: push, fetch, pull |
 | `:RiftStash` | stashes (git) or the operation log (jj) |
 | `:RiftPR [n]` | review a GitHub pull request (no number: pick from your PRs, review requests or all open) |
+| `:RiftIssues [n]` | read a GitHub issue (no number: pick from your issues, assigned, open or closed) |
 | `:RiftClose` | close the rift tab |
 
 An omitted side means the working copy. `...` diffs from the merge base, `..`
@@ -302,6 +303,26 @@ New comments stay pending until you submit, and go with the review in one go.
 GitHub only takes comments on changed lines and the 3 lines around them.
 Threads use `]t` because `]c` stays Vim's next hunk.
 
+## Issues
+
+`:RiftIssues` lists GitHub issues the same way `:RiftPR` lists PRs, opening on
+your own open ones. `<Tab>` / `<S-Tab>` switch between **Mine open**, **Mine
+closed**, **Assigned to me**, **All open** and **All closed**; each is one
+GitHub search capped at `pr.limit`. `<C-s>` searches every issue on GitHub for
+what you typed, and `#123` opens that issue. It uses `gh` on the repo's own
+host, like PR review.
+
+Picking one opens it in a window: the description and its comments, oldest
+first. There:
+
+| Key | Does |
+| --- | --- |
+| `]]` `[[` | next / previous comment |
+| `R` | fetch the issue again |
+| `gx` | open it on GitHub |
+| `?` | the keys |
+| `q` | close |
+
 ## Configuration
 
 Defaults:
@@ -319,7 +340,7 @@ require("rift").setup({
   log_limit = 300,       -- used when widened to all history
   history_limit = 500,
   max_file_size = 4 * 1024 * 1024,
-  pr = { gh = "gh", remote = nil, limit = 50 },  -- gh binary; remote to fetch PRs from (default: the one gh uses); most PRs per list
+  pr = { gh = "gh", remote = nil, limit = 50 },  -- gh binary; remote to fetch PRs from (default: the one gh uses); most PRs or issues per list
   keymaps = {
     panel = { ["<CR>"] = "select", q = "close" --[[ … ]] },
     status = { s = "stage", c = "commit" --[[ … ]] },
@@ -332,6 +353,7 @@ require("rift").setup({
     pr = { ["]t"] = "next_thread", S = "submit", gx = "browse" --[[ … ]] },
     pr_diff = { ["n c"] = "comment", ["x c"] = "comment", ["n R"] = "resolve" --[[ … ]] },
     pr_conversation = { c = "comment", r = "reply", q = "close" --[[ … ]] },
+    issue = { ["]]"] = "next", R = "refresh", q = "close" --[[ … ]] },
   },
 })
 ```

@@ -26,6 +26,8 @@ COMMANDS                                                    *rift-commands*
                      |rift-stash|.
 :RiftPR [n]          Review GitHub pull request {n}, or pick one from
                      your PRs, review requests or all open. See |rift-pr|.
+:RiftIssues [n]      Read GitHub issue {n}, or pick one from your
+                     issues, assigned, open or closed. See |rift-issues|.
 :RiftClose           Close the rift tab.
 
 LUA                                                              *rift-lua*
@@ -39,6 +41,7 @@ require("rift").branches()          Same as :RiftBranches
 require("rift").stash()             Same as :RiftStash
 require("rift").history(path)       Same as :RiftHistory
 require("rift").pr(number)          Same as :RiftPR
+require("rift").issues(number)      Same as :RiftIssues
 require("rift").close()
 require("rift").toggle()
 require("rift").action(name)        Run a named action in the current view.
@@ -232,6 +235,23 @@ quoting the comment under the cursor, ]] [[ move between comments, S
 submits a review, R fetches new comments and q closes.
 
 Keys live in `keymaps.pr`, `keymaps.pr_diff` and `keymaps.pr_conversation`.
+
+ISSUES                                                       *rift-issues*
+
+:RiftIssues lists GitHub issues like :RiftPR lists PRs, through `gh` on the
+repo's own host. Each view is one GitHub search, newest activity first, at
+most `pr.limit` (50) rows:
+  Mine open        your open issues
+  Mine closed      your closed issues
+  Assigned to me   open issues assigned to you
+  All open         everyone's open issues
+  All closed       everyone's closed issues
+<Tab> / <S-Tab> switch views, <C-s> searches every issue on GitHub for what
+you typed, and `#123` opens that issue.
+
+An issue opens in a window with its description and comments, oldest first.
+]] [[ move between comments, R fetches it again, gx opens it on GitHub, ?
+lists the keys and q closes. Keys live in `keymaps.issue`.
 
 HIGHLIGHTS                                                *rift-highlights*
 

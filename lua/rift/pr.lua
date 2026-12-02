@@ -78,6 +78,8 @@ local function git_for(root)
   return require("rift.vcs.git").new(root)
 end
 
+M.git_for = git_for
+
 local NO_PROMPT = { GIT_TERMINAL_PROMPT = "0" }
 
 --- Make sure the PR's head and base commits are here, fetching them from the
@@ -293,6 +295,8 @@ local function wrap(text, width)
   end
   return out
 end
+
+M.wrap = wrap
 
 local MAX_LINES = 12 -- per comment shown inline
 

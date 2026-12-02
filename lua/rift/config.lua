@@ -29,12 +29,12 @@ M.defaults = {
   log_limit = 300, -- most commits listed when widened to all history
   history_limit = 500, -- most commits in a widened file history
   max_file_size = 4 * 1024 * 1024, -- bigger files show a placeholder instead of content
-  -- PR review (:RiftPR) through the GitHub CLI. The host comes from the
-  -- repo's remote, so GitHub Enterprise repos use their own server.
+  -- PR review (:RiftPR) and issues (:RiftIssues) through the GitHub CLI. The
+  -- host comes from the repo's remote, so GitHub Enterprise repos use their own server.
   pr = {
     gh = "gh", -- the gh executable
     remote = nil, -- git remote to fetch PR commits from (default: the one gh's repo points at)
-    limit = 50, -- most PRs one list or search asks GitHub for (up to 100)
+    limit = 50, -- most PRs or issues one list or search asks GitHub for (up to 100)
   },
   icons = {
     -- nil: use mini.icons / nvim-web-devicons when installed
@@ -243,6 +243,15 @@ M.defaults = {
       ["S"] = "submit",
       ["R"] = "refresh",
       ["gx"] = "browse",
+      ["q"] = "close",
+    },
+    -- An issue's window (:RiftIssues): the description and its comments.
+    issue = {
+      ["]]"] = "next",
+      ["[["] = "prev",
+      ["R"] = "refresh",
+      ["gx"] = "browse",
+      ["?"] = "help",
       ["q"] = "close",
     },
     -- Only on read-only revision buffers (never on your real files).
