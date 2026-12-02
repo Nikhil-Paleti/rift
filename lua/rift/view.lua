@@ -445,7 +445,17 @@ function View:real_buf(path)
   local abs = util.join(self.adapter.root, path)
   local buf = vim.fn.bufadd(abs)
   vim.bo[buf].buflisted = true
-  vim.fn.bufload(buf)
+  if not api.nvim_buf_is_loaded(buf) then
+    -- Open in another Neovim (a swap file exists): Vim's ATTENTION prompt would stop
+    -- bufload with E325. Open it anyway, like "Edit anyway" at that prompt.
+    local shortmess = vim.o.shortmess
+    vim.o.shortmess = shortmess .. "A"
+    local ok, err = pcall(vim.fn.bufload, buf)
+    vim.o.shortmess = shortmess
+    if not ok then
+      util.warn(("couldn't load %s: %s"):format(path, tostring(err):gsub("^Vim:", "")))
+    end
+  end
   map_diff_keys(self, buf, true)
   return buf
 end
