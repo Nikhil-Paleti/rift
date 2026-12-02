@@ -460,8 +460,8 @@ local cases = {
     function()
       local dir = H.jj_repo()
       local bare = H.bare_remote(dir, true)
-      jj(dir, "git push --allow-new -b main -b feature")
-      H.sh(dir, "git push -q origin main:refs/heads/other")
+      -- Colocated, so git can push the bookmarks; jj picks them up on fetch.
+      H.sh(dir, "git push -q origin main feature main:refs/heads/other")
       jj(dir, "git fetch")
       local other = H.tmpdir("other")
       H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m on-feature && git push -q origin feature"
