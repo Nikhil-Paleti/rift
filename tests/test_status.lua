@@ -367,6 +367,34 @@ return {
     end,
   },
   {
+    "? in the panel lists the panel's keys; g? in the diff lists the diff's",
+    function()
+      local v = H.status(H.git_repo())
+      local help = require("rift.help")
+      local real, shown = help.open, nil
+      help.open = function(_, spec)
+        shown = table.concat(help.lines(spec), "\n")
+      end
+      local ok, err = pcall(function()
+        H.goto_row(v, "util.lua")
+        H.keys("?")
+        H.contains(shown, "stage")
+        H.contains(shown, "mark the file")
+        H.not_contains(shown, "v s")
+        H.not_contains(shown, "<leader>s")
+        vim.api.nvim_set_current_win(v.wins.right)
+        H.keys("g?")
+        H.contains(shown, "Lines and hunks")
+        H.contains(shown, "v s")
+        H.contains(shown, "<leader>u")
+        H.not_contains(shown, "commit")
+        H.not_contains(shown, "mark the file")
+      end)
+      help.open = real
+      assert(ok, err)
+    end,
+  },
+  {
     "git: V over files in the panel, then s stages them all, across sections",
     function()
       local dir = H.git_repo()

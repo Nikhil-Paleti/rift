@@ -38,6 +38,15 @@ function M.lines(spec)
   local describe = spec.describe or actions.describe
   local lines, marks = {}, {}
   local key_w = 16
+  -- spec.first: { title, rows } of plain { keys, text } rows, shown before the groups.
+  if spec.first then
+    lines[#lines + 1] = " " .. spec.first[1]
+    marks[#marks + 1] = { #lines - 1, 1, #lines[#lines], "RiftHelpSection" }
+    for _, r in ipairs(spec.first[2]) do
+      lines[#lines + 1] = "   " .. r[1] .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(r[1]))) .. r[2]
+      marks[#marks + 1] = { #lines - 1, 3, 3 + #r[1], "RiftHelpKey" }
+    end
+  end
   for _, g in ipairs(groups) do
     local rows = {}
     for _, action in ipairs(g[2]) do

@@ -1276,21 +1276,52 @@ function M.help_groups(view)
   return groups
 end
 
+--- ? in the panel lists the panel's keys; g? in a diff window lists what works there.
 function M.help(view)
   local jj = view.adapter.kind == "jj"
+  if api.nvim_get_current_win() == view.wins.panel then
+    return require("rift.help").open(nil, {
+      groups = M.help_groups(view),
+      scopes = { "status", "panel" },
+      adapter = view.adapter,
+      describe = describe,
+      extra = {
+        { "V", jj and "select a run of files, then s / S / m / x (or t to mark them)" or "select a run of files, then s / u / x (or t to mark them)" },
+        { "<C-w>l", "into the diff, for line and hunk keys (g? there lists them)" },
+      },
+    })
+  end
+  local f = view.files[view.current or 0]
+  local groups = { { "View", { "next_file", "prev_file", "focus_panel", "toggle_panel", "pick", "help" } } }
+  if f and f.section == "conflicts" then
+    table.insert(groups, 1, { "Conflicts", { "ours", "theirs", "both", "none", "next_conflict", "prev_conflict", "mark_resolved" } })
+  end
+  local lines = jj
+      and {
+        { "v s", "squash the selected lines into @-" },
+        { "v S", "split the selected lines into a new change" },
+        { "v m", "move the selected lines into another change" },
+        { "v x", "discard the selected lines" },
+        { "<leader>s", "squash the hunk under the cursor" },
+        { "<leader>x", "discard the hunk under the cursor" },
+        { "]c [c", "next / previous hunk (Vim)" },
+      }
+    or {
+      { "v s", "stage the selected lines" },
+      { "v u", "unstage the selected lines" },
+      { "v x", "discard the selected lines" },
+      { "<leader>s", "stage the hunk under the cursor" },
+      { "<leader>u", "unstage the hunk under the cursor" },
+      { "<leader>x", "discard the hunk under the cursor" },
+      { "]c [c", "next / previous hunk (Vim)" },
+    }
   require("rift.help").open(nil, {
-    groups = M.help_groups(view),
-    scopes = { "status", "conflict", "panel" },
+    groups = groups,
+    scopes = { "diff", "conflict" },
     adapter = view.adapter,
     describe = describe,
-    extra = {
-      { "V (files)", jj and "select files in the panel, then s / S / m / x (or t to mark them)" or "select files in the panel, then s / u / x (or t to mark them)" },
-      { "v s", jj and "squash the selected lines into @-" or "stage the selected lines" },
-      { jj and "v S" or "v u", jj and "split the selected lines into a new change" or "unstage the selected lines" },
-      { jj and "v m" or "v x", jj and "move the selected lines into another change" or "discard the selected lines" },
-      { "<leader>s", jj and "squash the hunk under the cursor" or "stage the hunk under the cursor" },
-      { "]c [c", "next / previous hunk (Vim)" },
-    },
+    first = { "Lines and hunks", lines },
+    extra = {},
   })
 end
 
