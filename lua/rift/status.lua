@@ -431,17 +431,6 @@ function M.render_panel(b, view)
     end
     b:add({ { " " }, { "C", "RiftKey" }, { a.kind == "jj" and " done  " or " finish  ", "RiftDim" }, { "A", "RiftKey" }, { " abort", "RiftDim" } })
   end
-  local nmarked = #M.marked(view)
-  if nmarked > 0 then
-    b:add({
-      { " " },
-      { "● ", "RiftAccent" },
-      { nmarked .. " marked", "RiftStrong" },
-      { " · " .. (a.kind == "jj" and "s S m x" or "s u x") .. " act on them · ", "RiftDim" },
-      { "T", "RiftKey" },
-      { " clears", "RiftDim" },
-    })
-  end
   b:blank()
   local total = 0
   for _, sec in ipairs(info.sections) do
@@ -480,14 +469,39 @@ function M.render_panel(b, view)
   end
 end
 
-function M.winbar(view)
+--- The hint bar's keys (statusline format) for window `win`: the panel's, or the line
+--- and hunk keys in a diff window, or the conflict keys on a conflicted file.
+function M.hints(view, win)
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
   end
-  if view.adapter.kind == "jj" then
-    return " " .. table.concat({ k("?", "keys"), k("s", "squash"), k("S", "split"), k("c", "commit") }, "  ")
+  local function bar(list)
+    return " " .. table.concat(list, "   ")
   end
-  return " " .. table.concat({ k("?", "keys"), k("s", "stage"), k("u", "unstage"), k("c", "commit") }, "  ")
+  local jj = view.adapter.kind == "jj"
+  local in_diff = win and (win == view.wins.left or win == view.wins.right or win == view.wins.theirs)
+  if in_diff then
+    local f = view.files[view.current or 0]
+    if f and f.section == "conflicts" then
+      return bar({ k("co", "ours"), k("ct", "theirs"), k("cb", "both"), k("c0", "neither"), k("]x", "next conflict"), k("gr", "mark resolved"), k("g?", "keys") })
+    end
+    if jj then
+      return bar({ k("v s", "squash lines"), k("v S", "split lines"), k("v m", "move lines"), k("v x", "discard lines"), k("<leader>s", "squash hunk"), k("]c [c", "hunks"), k("<leader>e", "panel"), k("g?", "keys") })
+    end
+    return bar({ k("v s", "stage lines"), k("v u", "unstage lines"), k("v x", "discard lines"), k("<leader>s", "stage hunk"), k("]c [c", "hunks"), k("<leader>e", "panel"), k("g?", "keys") })
+  end
+  local n = #M.marked(view)
+  if n > 0 then
+    local marked = "%#RiftAccent#● %#RiftStrong#" .. n .. " marked%#RiftDim#"
+    if jj then
+      return bar({ marked, k("s", "squash them"), k("S", "split them"), k("m", "move them"), k("x", "discard them"), k("t", "mark more"), k("T", "clear") })
+    end
+    return bar({ marked, k("s", "stage them"), k("u", "unstage them"), k("x", "discard them"), k("t", "mark more"), k("T", "clear") })
+  end
+  if jj then
+    return bar({ k("s", "squash"), k("S", "split"), k("m", "move"), k("t", "mark"), k("c", "commit"), k("d", "describe"), k("n", "new"), k("P", "push"), k("F", "fetch"), k("?", "keys") })
+  end
+  return bar({ k("s", "stage"), k("u", "unstage"), k("t", "mark"), k("x", "discard"), k("c", "commit"), k("a", "amend"), k("P", "push"), k("F", "fetch / pull"), k("?", "keys") })
 end
 
 -- Diff windows -----------------------------------------------------------------------
@@ -555,7 +569,7 @@ function M.open_file(view, idx, opts)
         lbuf = f.section == "conflicts" and view:rev_buf(head, f.path) or index_buf(view, f.path, idx_content)
         rbuf = f.status == "D" and view:rev_buf(nil, f.path) or view:real_buf(f.path)
         lbar = winbar(f.section == "conflicts" and "HEAD" or "index", f.path)
-        rbar = winbar("working tree", f.path, f.status == "D" and "deleted" or f.section == "conflicts" and "conflict" or "editable · s stage")
+        rbar = winbar("working tree", f.path, f.status == "D" and "deleted" or f.section == "conflicts" and "conflict" or "editable")
       elseif f.section == "staged" then
         local lpath = f.old_path or f.path
         lbuf = (f.status == "A" or not head) and view:rev_buf(nil, f.path) or view:rev_buf(head, lpath)
@@ -581,7 +595,7 @@ function M.open_file(view, idx, opts)
         lbuf = (f.status == "A" or not pid) and view:rev_buf(nil, f.path) or view:rev_buf(pid, f.old_path or f.path)
         rbuf = f.status == "D" and view:rev_buf(nil, f.path) or view:real_buf(f.path)
         lbar = winbar("@- " .. (p and p.short or ""), f.old_path or f.path, f.status == "A" and "new file" or nil)
-        rbar = winbar("@ working copy", f.path, f.status == "D" and "deleted" or f.section == "conflicts" and "conflict" or "editable · s squash")
+        rbar = winbar("@ working copy", f.path, f.status == "D" and "deleted" or f.section == "conflicts" and "conflict" or "editable")
       end
     end
     if view.open_token ~= token or not view:valid() then
@@ -598,11 +612,13 @@ end
 function M.map_diff(view, buf, real)
   local maps = config.options.keymaps.status_diff or {}
   for mode_lhs, action in pairs(maps) do
-    if action then
+    -- jj has no staging: its "unstage" is undo, which ignores the lines, so u stays Vim's.
+    if action and not (action == "unstage" and view.adapter.kind == "jj") then
       local mode, lhs = mode_lhs:match("^(%a)%s+(.+)$")
       if mode then
         view:map_buf(buf, mode, lhs, function()
           if require("rift.view").get() == view and view.mode == "status" then
+            view.marks_used = nil
             local l1, l2
             if mode == "x" then
               l1, l2 = vim.fn.line("v"), vim.fn.line(".")
@@ -679,7 +695,12 @@ local function picked(sel, keep)
   if not (sel and sel.files) then
     return nil
   end
-  return vim.tbl_filter(keep, sel.files)
+  local list = vim.tbl_filter(keep, sel.files)
+  local skipped = #sel.files - #list
+  if skipped > 0 and #list > 0 then
+    util.notify(("skipped %d selected %s this doesn't apply to"):format(skipped, skipped == 1 and "file" or "files"))
+  end
+  return list
 end
 
 local function in_section(...)
@@ -853,12 +874,28 @@ local function git_discard(view, sel)
     if not list or #list == 0 then
       return util.notify("nothing to discard there")
     end
-    local what = #list == 1 and list[1].path or (#list .. " files")
-    local staged = list[1].section == "staged"
-    local msg = staged and ("Discard all changes to %s, staged and unstaged? This can't be undone.")
-      or list[1].section == "untracked" and "Delete %s? This can't be undone."
-      or "Discard your changes to %s? This can't be undone."
-    if not ops.confirm(msg:format(what)) then
+    -- Say what happens to each kind: untracked files (and staged new ones) are deleted.
+    local deleted, reverted, staged = {}, {}, false
+    for _, x in ipairs(list) do
+      if x.section == "untracked" or (x.section == "staged" and x.status == "A") then
+        deleted[#deleted + 1] = x.path
+      else
+        reverted[#reverted + 1] = x.path
+        staged = staged or x.section == "staged"
+      end
+    end
+    local function names(l)
+      return #l == 1 and l[1] or (#l .. " files")
+    end
+    local parts = {}
+    if #reverted > 0 then
+      parts[#parts + 1] = ("discard the changes to %s%s"):format(names(reverted), staged and ", staged and unstaged" or "")
+    end
+    if #deleted > 0 then
+      parts[#parts + 1] = ("delete %s (%s)"):format(names(deleted), #deleted == 1 and "untracked or new" or "untracked or new files")
+    end
+    local msg = table.concat(parts, " and ")
+    if not ops.confirm(msg:sub(1, 1):upper() .. msg:sub(2) .. "? This can't be undone.") then
       return
     end
     for _, x in ipairs(list) do
@@ -951,7 +988,7 @@ end
 local function jj_whole(view, into, label, files)
   local a = view.adapter
   local f, section = selected_file(view)
-  local list = files and vim.tbl_filter(in_section("wc"), files)
+  local list = files and picked({ files = files }, in_section("wc"))
   if list then
     -- picked with V
   elseif section == "wc" then
@@ -1276,7 +1313,7 @@ function M.help_groups(view)
   return groups
 end
 
---- ? in the panel lists the panel's keys; g? in a diff window lists what works there.
+--- ? in the panel lists the panel's keys; ? in a diff window lists what works there.
 function M.help(view)
   local jj = view.adapter.kind == "jj"
   if api.nvim_get_current_win() == view.wins.panel then
@@ -1287,7 +1324,7 @@ function M.help(view)
       describe = describe,
       extra = {
         { "V", jj and "select a run of files, then s / S / m / x (or t to mark them)" or "select a run of files, then s / u / x (or t to mark them)" },
-        { "<C-w>l", "into the diff, for line and hunk keys (g? there lists them)" },
+        { "<C-w>l", "into the diff, for line and hunk keys (? there lists them)" },
       },
     })
   end
@@ -1336,6 +1373,8 @@ function M.run(name, sel)
   if not (view and view.mode == "status") then
     return
   end
+  -- A cancelled action leaves the flag set; only the action that runs now may use them up.
+  view.marks_used = nil
   -- With files marked, the file actions take them (plus any picked with V).
   local marked = M.PANEL_VISUAL[name] and name ~= "mark" and M.marked(view) or {}
   if #marked > 0 and (sel == nil or sel.files) then

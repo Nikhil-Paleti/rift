@@ -110,7 +110,9 @@ goes to `nvim` as is.
 
 ## Keys
 
-In the status view (`:Rift`, `?` shows them all):
+In the status view (`:Rift`, `?` shows them all). A bar along the bottom, just
+above Neovim's statusline, shows the main keys for the window you're in: the
+panel's, the line and hunk keys in a diff, or what marked files will do.
 
 | Key | git | jj |
 | --- | --- | --- |
@@ -260,7 +262,8 @@ of the resulting history beside it that updates as you type. Move lines (`J`
 operations that `u` undoes together.
 
 In the diff windows: `<Tab>`, `<S-Tab>`, `]r`, `[r`, `<leader>e` (focus panel),
-`<leader>b` (show / hide panel), `<leader>p` (pick), `g?` (help). Your own
+`<leader>b` (show / hide panel), `<leader>p` (pick), `?` (help; Vim's backward
+search there while rift is open, `/` then `N` instead). Your own
 buffer-local mappings on those keys come back when rift closes.
 
 ## PR review

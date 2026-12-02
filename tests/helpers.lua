@@ -159,6 +159,12 @@ function H.keys(keys)
   H.settle()
 end
 
+--- The hint bar's text (the line above Neovim's statusline in a rift view).
+function H.hints(v)
+  v = v or H.view()
+  return table.concat(vim.api.nvim_buf_get_lines(v.hints_buf, 0, -1, false), "\n")
+end
+
 function H.panel_lines(v)
   return vim.api.nvim_buf_get_lines((v or H.view()).panel_buf, 0, -1, false)
 end

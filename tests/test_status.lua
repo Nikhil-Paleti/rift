@@ -343,17 +343,17 @@ return {
       H.keys("t")
       H.goto_row(v, "util.lua")
       H.keys("t")
-      H.contains(H.panel_lines(v), "2 marked")
+      H.contains(H.hints(v), "2 marked")
       H.goto_row(v, "notes.txt")
       H.keys("tT") -- T clears every mark
-      H.not_contains(H.panel_lines(v), "marked")
+      H.not_contains(H.hints(v), "marked")
       H.goto_row(v, "extra.txt")
       H.keys("t")
       H.goto_row(v, "util.lua")
       H.keys("t")
       H.goto_row(v, "util.lua")
       H.keys("t") -- t again unmarks (then the cursor moves on a row)
-      H.not_contains(H.panel_lines(v), "2 marked")
+      H.not_contains(H.hints(v), "2 marked")
       H.goto_row(v, "util.lua")
       H.keys("t")
       H.goto_row(v, "notes.txt") -- the cursor on another file doesn't matter once files are marked
@@ -363,11 +363,11 @@ return {
       H.eq("first and last", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
       H.eq("extra.txt\nsrc/util.lua", H.sh(dir, "jj diff --name-only -r @- 2>/dev/null"))
       H.eq("notes.txt", H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"))
-      H.not_contains(H.panel_lines(v), "marked") -- used up
+      H.not_contains(H.hints(v), "marked") -- used up
     end,
   },
   {
-    "? in the panel lists the panel's keys; g? in the diff lists the diff's",
+    "? in the panel lists the panel's keys; ? in the diff lists the diff's",
     function()
       local v = H.status(H.git_repo())
       local help = require("rift.help")
@@ -383,7 +383,7 @@ return {
         H.not_contains(shown, "v s")
         H.not_contains(shown, "<leader>s")
         vim.api.nvim_set_current_win(v.wins.right)
-        H.keys("g?")
+        H.keys("?")
         H.contains(shown, "Lines and hunks")
         H.contains(shown, "v s")
         H.contains(shown, "<leader>u")
@@ -392,6 +392,41 @@ return {
       end)
       help.open = real
       assert(ok, err)
+    end,
+  },
+  {
+    "the hint bar sits at the bottom, follows focus and never keeps it",
+    function()
+      local v = H.status(H.git_repo())
+      local bar = v.wins.hints
+      H.ok(bar and vim.api.nvim_win_is_valid(bar), "hint bar open")
+      H.eq(1, vim.api.nvim_win_get_height(bar))
+      H.eq("", vim.wo[v.wins.panel].winbar, "no keys over the panel")
+      H.goto_row(v, "util.lua")
+      H.settle()
+      H.contains(H.hints(v), "s stage")
+      H.contains(H.hints(v), "t mark")
+      vim.api.nvim_set_current_win(v.wins.right)
+      H.settle()
+      H.contains(H.hints(v), "v s stage lines")
+      H.not_contains(H.hints(v), "t mark")
+      vim.api.nvim_set_current_win(bar)
+      H.settle()
+      H.ok(vim.api.nvim_get_current_win() ~= bar, "focus leaves the bar")
+      -- A commit editor opens above it, not below.
+      vim.api.nvim_set_current_win(v.wins.panel)
+      H.keys("c")
+      H.settle()
+      local rows = {}
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        rows[#rows + 1] = { w, vim.api.nvim_win_get_position(w)[1] }
+      end
+      table.sort(rows, function(x, y)
+        return x[2] > y[2]
+      end)
+      H.eq(v.wins.hints, rows[1][1], "the bar is the lowest window")
+      vim.cmd("stopinsert")
+      H.keys("<Esc>q")
     end,
   },
   {

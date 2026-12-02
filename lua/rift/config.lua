@@ -82,7 +82,7 @@ M.defaults = {
       ["<leader>e"] = "focus_panel",
       ["<leader>b"] = "toggle_panel",
       ["<leader>p"] = "pick",
-      ["g?"] = "help",
+      ["?"] = "help", -- over Vim's backward search, only while rift is open
     },
     -- The status view (:Rift): these win over the panel keys there.
     status = {

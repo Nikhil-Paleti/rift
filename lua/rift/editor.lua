@@ -134,6 +134,11 @@ function M.message(opts)
   state.win = api.nvim_get_current_win()
   api.nvim_win_set_buf(state.win, buf)
   vim.wo[state.win].winfixheight = true
+  -- Keep rift's hint bar at the very bottom, under the editor.
+  local rv = require("rift.view").get()
+  if rv then
+    rv:hints_to_bottom()
+  end
   vim.wo[state.win].spell = true
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text

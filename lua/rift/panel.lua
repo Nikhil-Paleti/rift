@@ -391,9 +391,10 @@ end
 M.STATUS_HL = STATUS_HL
 M.counts = counts
 
-local function panel_winbar(view)
+--- The hint bar's keys (statusline format) for window `win` of `view`.
+function M.hints(view, win)
   if view.mode == "status" then
-    return require("rift.status").winbar(view)
+    return require("rift.status").hints(view, win)
   end
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
@@ -423,10 +424,12 @@ function M.render(view)
   end
   M.write(buf, b)
   view.line_map = b.map
+  -- Keys live in the hint bar at the bottom, not over the panel.
   local win = view.wins and view.wins.panel
   if win and vim.api.nvim_win_is_valid(win) then
-    vim.wo[win].winbar = panel_winbar(view)
+    vim.wo[win].winbar = ""
   end
+  view:update_hints()
 end
 
 --- Line number (1-based) showing file/entry `idx`, if visible.

@@ -703,6 +703,10 @@ local function compose(v, opts)
   c.win = api.nvim_get_current_win()
   api.nvim_win_set_buf(c.win, buf)
   vim.wo[c.win].winfixheight = true
+  -- Keep rift's hint bar at the very bottom, under the composer.
+  if v and v:valid() then
+    v:hints_to_bottom()
+  end
   vim.wo[c.win].wrap = true
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
