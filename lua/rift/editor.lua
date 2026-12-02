@@ -214,8 +214,14 @@ function M.open(view, kind)
   util.spawn(function()
     local initial
     if a.kind == "jj" then
-      a:snapshot()
-      initial = vim.split(a:message(a.wc) or "", "\n", { plain = true })
+      -- One command: snapshot the working copy and read @'s description.
+      local res = a:run({ "log", "--no-graph", "-r", "@", "-T", 'commit_id ++ "\\n" ++ description' }, true)
+      local id, desc = (res.stdout or ""):match("^(%x+)\n(.*)$")
+      if res.code ~= 0 or not id then
+        return fail("couldn't read @", res)
+      end
+      a.wc = id
+      initial = vim.split((desc:gsub("\n+$", "")), "\n", { plain = true })
     elseif kind == "amend" or kind == "reword" then
       if not (view.status_info and view.status_info.head.id) then
         return util.notify("there's no commit to " .. kind .. " yet")
@@ -258,7 +264,7 @@ function M.open(view, kind)
       submit = function(msg)
         local res
         if a.kind == "jj" then
-          a:snapshot()
+          -- Both snapshot the working copy themselves.
           if kind == "commit" then
             res = a:run({ "commit", "-m", msg }, true)
           else
