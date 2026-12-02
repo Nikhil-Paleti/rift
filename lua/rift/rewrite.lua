@@ -501,11 +501,42 @@ function M.pick_into(a, target)
         if id == "" then
           return util.warn(text .. " isn't a commit here (a full hash gets fetched)")
         end
+        -- A branch brings its commits that HEAD (and trunk) don't have, oldest first.
+        local is_branch = a:run({ "show-ref", "--verify", "--quiet", "refs/heads/" .. text }).code == 0
+          or a:run({ "show-ref", "--verify", "--quiet", "refs/remotes/" .. text }).code == 0
+        if is_branch then
+          local args = { "rev-list", "--no-merges", text, "^HEAD" }
+          for _, t in ipairs({ "origin/HEAD", "origin/main", "origin/master" }) do
+            if a:run({ "rev-parse", "--verify", "--quiet", t }).code == 0 then
+              args[#args + 1] = "^" .. t
+              break
+            end
+          end
+          local cs = {}
+          for _, c in ipairs(util.lines(a:run(args).stdout)) do
+            cs[#cs + 1] = { id = c, short = c:sub(1, 8) }
+          end
+          if #cs == 0 then
+            return util.notify(text .. " has no commits HEAD doesn't have")
+          end
+          return M.cherry_pick(a, cs)
+        end
         M.cherry_pick(a, { id = id, short = id:sub(1, 8) })
         return cleanup()
       end
+      -- A bookmark (feature, or feature@origin) brings its whole branch: every commit on
+      -- it that isn't on trunk or already below the target, in order. Anything else (a
+      -- hash, a revset) is taken as it is.
+      local rev = text
+      local name, rem = text:match("^(.+)@([^@]+)$")
+      local bm = rem and ('remote_bookmarks(exact:"%s", exact:"%s")'):format(name, rem) or ('bookmarks(exact:"%s")'):format(text)
+      local is_bm = a:run({ "log", "--no-graph", "-r", bm, "-T", '"x"' })
+      if is_bm.code == 0 and vim.trim(is_bm.stdout) ~= "" then
+        -- trunk() is main@origin; a repo without a remote also has just a local main.
+        rev = ('::%s ~ ::(trunk() | bookmarks(exact:"main") | bookmarks(exact:"master") | bookmarks(exact:"trunk") | %s)'):format(bm, target.id)
+      end
       local function ids()
-        local res = a:run({ "log", "--no-graph", "-r", text, "-T", 'commit_id ++ "\n"' })
+        local res = a:run({ "log", "--no-graph", "-r", rev, "-T", 'commit_id ++ "\n"' })
         return res.code == 0 and util.lines(res.stdout) or nil
       end
       local list = ids()
@@ -517,11 +548,14 @@ function M.pick_into(a, target)
         end
         list = ids()
       end
+      if list and #list == 0 and rev ~= text then
+        return util.notify(text .. " has no commits that aren't on trunk or already below " .. target.short)
+      end
       if not list or #list == 0 then
         cleanup()
         return util.warn(text .. " isn't a commit here (a full 40-character hash gets fetched from the remote)")
       end
-      local res = a:run({ "duplicate", text, "--insert-after", target.id }, true)
+      local res = a:run({ "duplicate", rev, "--insert-after", target.id }, true)
       cleanup()
       if res.code ~= 0 then
         fail("couldn't pick " .. text, res)

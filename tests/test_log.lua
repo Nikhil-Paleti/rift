@@ -341,21 +341,29 @@ if vim.fn.executable("jj") == 1 then
       end,
     },
     {
-      "jj: p picks a bookmark's commit in right after the commit under the cursor",
+      "jj: p on a bookmark picks its whole branch in right after the commit under the cursor",
       function()
         local dir = H.jj_repo()
+        -- other: two commits off main, not on trunk
+        jj(dir, "new main -m o1")
+        H.write(dir, "o.txt", "1\n")
+        jj(dir, "new -m o2")
+        H.write(dir, "o.txt", "2\n")
+        jj(dir, "bookmark create other -r @")
+        jj(dir, [[new 'description(exact:"f3\n")']])
         local l = H.open_log(dir)
         H.log_goto(l, "f1")
         local real = vim.ui.input
         vim.ui.input = function(_, cb)
-          cb("main")
+          cb("other")
         end
         H.keys("p")
         vim.ui.input = real
         H.settle()
-        -- f1 -> the copy of main-2 -> f2 -> f3
-        H.eq("main-2", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")-' -T 'description.first_line()']]))
-        H.eq("f1", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")--' -T 'description.first_line()']]))
+        -- f1 -> o1 -> o2 -> f2 -> f3 (copies of o1 and o2; the originals stay on other)
+        H.eq("o2", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")-' -T 'description.first_line()']]))
+        H.eq("o1", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")--' -T 'description.first_line()']]))
+        H.eq("f1", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")---' -T 'description.first_line()']]))
       end,
     },
     {
