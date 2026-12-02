@@ -1048,11 +1048,14 @@ local function jj_move_hunks(view, f, sel, into, label, opts)
   vim.list_extend(args, { "--", jj_fileset(f.path) })
   local res = a:run(args, true)
   vim.fn.writefile(res.code == 0 and full or right, abs)
-  a:snapshot()
   if res.code ~= 0 then
+    -- Record the restored file now, so an undo after this undoes the right thing.
+    a:snapshot()
     jj_fail("couldn't " .. label, res)
     return false
   end
+  -- No snapshot here: the status reload that follows snapshots in its own jj call,
+  -- and each call is slow in a big repo.
   return n
 end
 
