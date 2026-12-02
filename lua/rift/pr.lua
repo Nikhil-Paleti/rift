@@ -1416,7 +1416,9 @@ local function graph(v)
     end
     local rem = remote.remotes(a)[1] or "origin"
     local head = ("bookmarks(exact:%s)"):format(q(st.head_ref))
-    if not has(head) then
+    -- A bookmark of the same name is the PR's branch only if the PR's head is on it
+    -- (a fork's PR from its own `main` isn't your main).
+    if not has(head) or (st.head and not has(("present(%s) & ::%s"):format(st.head, head))) then
       head = ("remote_bookmarks(exact:%s, exact:%s)"):format(q(st.head_ref), q(rem))
       remote.fetch_branch(a, rem, st.head_ref)
       if not has(head) or (st.head and not has(("%s & present(%s)"):format(head, st.head))) then

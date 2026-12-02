@@ -630,6 +630,34 @@ return {
     end,
   },
   {
+    "jj: 2 on a fork's PR whose branch has the same name as yours graphs the PR's head, not your bookmark",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir, d = H.jj_repo(), gh_dir()
+      local bare = H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main")
+      -- The fork's commit reaches us only as GitHub's refs/pull/7/head.
+      local other = H.tmpdir("fork")
+      H.sh(other, "git clone -q " .. bare .. " w && cd w && git config commit.gpgsign false && git checkout -q main")
+      H.write(other, "w/fork.txt", "fork\n")
+      H.sh(other .. "/w", "git add fork.txt && git -c user.name=x -c user.email=x@example.com commit -qm fork-work && git push -q origin HEAD:refs/pull/7/head")
+      local head = H.sh(other .. "/w", "git rev-parse HEAD")
+      write_pr(d, dir, { head = head, threads = {} }) -- head branch "feature", like your bookmark
+      local v = open_pr(dir, d)
+      api.nvim_set_current_win(v.wins.panel)
+      H.keys("2")
+      H.settle()
+      local l = require("rift.log").get()
+      H.ok(l, "the graph opened")
+      H.contains(l.revs, 'exact:"pr/7"')
+      H.not_contains(l.revs, 'trunk()..bookmarks(exact:"feature")')
+      H.contains(table.concat(H.log_lines(l), "\n"), "fork-work")
+      reset_gh()
+    end,
+  },
+  {
     "pending comments and unfinished replies are kept: shown, counted, and back after a restart",
     function()
       local pr = require("rift.pr")
