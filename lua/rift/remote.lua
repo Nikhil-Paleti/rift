@@ -26,7 +26,15 @@ end
 
 --- Remote names, origin first.
 function M.remotes(a)
-  local res = a.kind == "jj" and a:run({ "git", "remote", "list" }) or a:run({ "remote" })
+  local res
+  if a.kind == "jj" then
+    -- jj reads the remotes from git's config anyway; git answers without loading
+    -- jj's repo, which costs in a big one.
+    local dir = require("rift.names").git_dir(a)
+    res = dir and util.system({ "git", "--git-dir", dir, "remote" }) or a:run({ "git", "remote", "list" })
+  else
+    res = a:run({ "remote" })
+  end
   local out = {}
   for _, l in ipairs(util.lines(res.stdout)) do
     local name = l:match("^(%S+)")

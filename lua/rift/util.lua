@@ -69,6 +69,19 @@ function M.system(cmd, opts)
   return coroutine.yield()
 end
 
+--- Inside a coroutine: let the editor handle input and redraw, then go on. For
+--- long loops (tens of thousands of rows) so they don't freeze Neovim.
+function M.breathe()
+  local co = coroutine.running()
+  if not co or not in_coroutine() then
+    return
+  end
+  vim.schedule(function()
+    resume(co)
+  end)
+  coroutine.yield()
+end
+
 --- Run several functions concurrently (each in its own coroutine) and wait
 --- for all of them. Returns their first return values, in order.
 ---@param fns (fun():any)[]

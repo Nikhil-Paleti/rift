@@ -706,6 +706,40 @@ local cases = {
     end,
   },
   {
+    "jj: W reloads the view once, and a load is one round of jj calls",
+    function()
+      local dir = H.jj_repo()
+      H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature")
+      jj(dir, "git fetch")
+      local s = H.screen(dir)
+      local cmds, real = {}, vim.system
+      vim.system = function(cmd, ...)
+        cmds[#cmds + 1] = cmd
+        return real(cmd, ...)
+      end
+      local ok, err = pcall(function()
+        H.keys("W")
+        H.settle()
+      end)
+      vim.system = real
+      assert(ok, err)
+      local loads, remote_lists = 0, 0
+      for _, cmd in ipairs(cmds) do
+        local line = table.concat(cmd, " ")
+        if cmd[1] == "jj" and line:find("bookmark list -T", 1, true) then
+          loads = loads + 1
+        end
+        if cmd[1] == "jj" and line:find("git remote list", 1, true) then
+          remote_lists = remote_lists + 1
+        end
+      end
+      H.eq(1, loads, "one load after W")
+      H.eq(0, remote_lists, "remotes come from git")
+      H.contains(H.screen_lines(s), "⎇ feature")
+    end,
+  },
+  {
     "jj: On origin lists bookmarks you don't have; W refreshes the names, f fetches one, t makes it yours",
     function()
       local dir = H.jj_repo()
