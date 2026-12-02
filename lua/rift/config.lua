@@ -176,6 +176,7 @@ M.defaults = {
       ["D"] = "delete",
       ["t"] = "track",
       ["P"] = "push",
+      ["f"] = "fetch_one", -- just this branch (a local one: its remote branch)
       ["F"] = "fetch",
       ["d"] = "diff",
       ["y"] = "copy",

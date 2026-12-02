@@ -2,10 +2,12 @@
 -- through rift.output, so its result lands in the output log.
 --
 --   git  push to the upstream, force with lease (after a y/n), push to a new
---        remote branch, fetch all remotes, pull rebasing or fast-forward only
+--        remote branch, fetch all remotes or one branch, pull rebasing or
+--        fast-forward only
 --   jj   jj git push for a bookmark (tracking it first when it's new on the
 --        remote), every tracked bookmark, or this change with a generated
---        bookmark; jj git fetch. jj has no pull: fetch, then rebase in the log.
+--        bookmark; jj git fetch, of everything or one bookmark. jj has no
+--        pull: fetch, then rebase in the log.
 local util = require("rift.util")
 local output = require("rift.output")
 local ops = require("rift.ops")
@@ -275,6 +277,18 @@ end
 --- The fetch and pull menu.
 function M.fetch_menu(a)
   return (a.kind == "jj" and jj_menu or git_menu)(a, nil, false)
+end
+
+--- Fetch one branch (bookmark in jj) from `rem`, and nothing else: on a
+--- remote with tens of thousands of branches this is one ref, not all of them.
+function M.fetch_branch(a, rem, branch)
+  if a.kind == "jj" then
+    return run(a, ("fetch %s@%s"):format(branch, rem), { "git", "fetch", "-b", "exact:" .. branch, "--remote", "exact:" .. rem }, "fetch")
+  end
+  -- An explicit refspec, so the remote-tracking ref moves even when the
+  -- remote's fetch config is narrowed.
+  local spec = ("+refs/heads/%s:refs/remotes/%s/%s"):format(branch, rem, branch)
+  return run(a, ("fetch %s/%s"):format(rem, branch), { "fetch", "--no-tags", rem, spec }, "fetch")
 end
 
 --- Fetch every remote now (no menu).

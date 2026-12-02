@@ -162,6 +162,7 @@ In the branches view (`:RiftBranches` or `3`):
 | `D` | delete (asks; asks again if unmerged); on a remote branch, deletes it on the remote | delete (the next push deletes it on the remote) |
 | `t` | set or unset the upstream; on a remote branch, make a local one that tracks it | track / untrack the remote bookmark |
 | `P` | push menu: push, force with lease (asks first), push to a new remote branch, another remote | push menu: push the bookmark (tracking it first when new), every tracked bookmark, or this change as `push-…` |
+| `f` | fetch just this branch (`git fetch <remote> <branch>`); on a local branch, its upstream | `jj git fetch -b <bookmark>`; on a local bookmark, its remote bookmark |
 | `F` | fetch all remotes, pull rebasing, pull fast-forward only | `jj git fetch --all-remotes` (jj has no pull) |
 | `d` | diff your work against it from the merge base | same |
 | `O` | go to the output pane; `<CR>` there shows a command's full output | same |

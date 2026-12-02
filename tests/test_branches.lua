@@ -244,6 +244,45 @@ local cases = {
     end,
   },
   {
+    "git: f fetches just the branch under the cursor; on a local one, its upstream",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main feature main:refs/heads/other && git fetch -q origin")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m on-feature && git push -q origin feature"
+        .. " && git checkout -q main && git commit -q --allow-empty -m on-main && git push -q origin main main:other")
+      local before_other = git(dir, "rev-parse origin/other")
+      local s = H.screen(dir)
+      -- A local row fetches the branch it tracks, and nothing else.
+      H.screen_goto(s, "⎇ feature")
+      H.keys("f")
+      H.settle()
+      H.eq(H.sh(bare, "git rev-parse feature"), git(dir, "rev-parse origin/feature"))
+      H.eq(before_other, git(dir, "rev-parse origin/other"))
+      H.ok(git(dir, "rev-parse origin/main") ~= H.sh(bare, "git rev-parse main"), "main was fetched too")
+      local e = entries(dir)[#entries(dir)]
+      H.ok(e and e.ok, "the fetch ran")
+      H.eq("fetch origin/feature", e.label)
+      H.contains(H.side_lines(s), "✓ fetch origin/feature · 1 ref updated")
+      H.contains(H.screen_lines(s), "↓1")
+      -- A remote row fetches itself.
+      H.screen_goto(s, "⇡ origin/main")
+      H.keys("f")
+      H.settle()
+      H.eq(H.sh(bare, "git rev-parse main"), git(dir, "rev-parse origin/main"))
+      H.eq(before_other, git(dir, "rev-parse origin/other"))
+      H.eq("fetch origin/main", entries(dir)[#entries(dir)].label)
+      -- A local branch with no upstream says so.
+      H.screen_goto(s, "⎇ main")
+      local n = #entries(dir)
+      H.keys("f")
+      H.settle()
+      H.eq(n, #entries(dir), "nothing was fetched")
+      H.contains(H.notes, "main has no upstream: t picks one")
+    end,
+  },
+  {
     "git: d diffs the working tree against a branch",
     function()
       local dir = H.git_repo()
@@ -417,6 +456,52 @@ local cases = {
     end,
   },
   {
+    "jj: f fetches just the bookmark under the cursor; on a local one, its remote bookmark",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      jj(dir, "git push --allow-new -b main -b feature")
+      H.sh(dir, "git push -q origin main:refs/heads/other")
+      jj(dir, "git fetch")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m on-feature && git push -q origin feature"
+        .. " && git checkout -q main && git commit -q --allow-empty -m on-main && git push -q origin main main:other")
+      local function at(name)
+        return jj(dir, ("log --no-graph -r 'remote_bookmarks(exact:%q, exact:\"origin\")' -T commit_id"):format(name))
+      end
+      local before_other = at("other")
+      local s = H.screen(dir)
+      -- A local bookmark fetches the remote bookmark it tracks, and nothing else.
+      H.screen_goto(s, "⎇ feature")
+      H.keys("f")
+      H.settle()
+      H.eq(H.sh(bare, "git rev-parse feature"), at("feature"))
+      H.eq(before_other, at("other"))
+      H.ok(at("main") ~= H.sh(bare, "git rev-parse main"), "main was fetched too")
+      local e = entries(dir)[#entries(dir)]
+      H.ok(e and e.ok, "the fetch ran")
+      H.eq("fetch feature@origin", e.label)
+      H.contains(H.side_lines(s), "✓ fetch feature@origin")
+      -- A remote row fetches itself.
+      H.screen_goto(s, "⇡ main@origin")
+      H.keys("f")
+      H.settle()
+      H.eq(H.sh(bare, "git rev-parse main"), at("main"))
+      H.eq(before_other, at("other"))
+      H.eq("fetch main@origin", entries(dir)[#entries(dir)].label)
+      -- A bookmark that's on no remote says so.
+      jj(dir, "bookmark create spike -r @-")
+      require("rift.ops").refresh_all()
+      H.settle()
+      H.screen_goto(s, "⎇ spike")
+      local n = #entries(dir)
+      H.keys("f")
+      H.settle()
+      H.eq(n, #entries(dir), "nothing was fetched")
+      H.contains(H.notes, "spike isn't on any remote yet: P pushes it")
+    end,
+  },
+  {
     "jj: <CR> starts a change on a bookmark, n makes one at @, D deletes",
     function()
       local dir = H.jj_repo()
@@ -478,6 +563,7 @@ local cases = {
       H.eq("2 refs updated", o.summarize("fetch", { code = 0, stdout = "", stderr = "From x\n   abc..def  main -> origin/main\n * [new branch]  x -> origin/x\n" }))
       H.eq("rejected, fetch first", o.summarize("push", { code = 1, stdout = "", stderr = "To x\n ! [rejected]        feature -> feature (fetch first)\nerror: failed to push some refs\n" }))
       H.eq("could not read from remote", o.summarize("fetch", { code = 128, stdout = "", stderr = "fatal: could not read from remote\n" }))
+      H.eq("not on the remote", o.summarize("fetch", { code = 0, stdout = "", stderr = "Warning: No matching branches found on any specified/configured remote: gone\nNothing changed.\n" }))
       H.eq("up to date", o.summarize("push", { code = 0, stdout = "", stderr = "Everything up-to-date\n" }))
       H.eq("up to date", o.summarize("push", { code = 0, stdout = "", stderr = "Nothing changed.\n" }))
     end,
