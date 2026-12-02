@@ -441,6 +441,48 @@ return {
     end,
   },
   {
+    "jj: m moves a file up a chain: from the change being edited into one above it",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      -- Edit f1 (it changed src/app.lua); f2 and f3 sit above it.
+      H.sh(dir, [[jj edit 'description(exact:"f1
+")' 2>/dev/null]])
+      local v = H.status(dir)
+      H.goto_row(v, "app.lua")
+      local real_select, real_confirm = vim.ui.select, require("rift.ops").confirm
+      local offered, asked = {}, false
+      require("rift.ops").confirm = function()
+        asked = true
+        return true
+      end
+      vim.ui.select = function(items, opts, cb)
+        for _, it in ipairs(items) do
+          offered[#offered + 1] = opts.format_item(it)
+        end
+        for _, it in ipairs(items) do
+          if opts.format_item(it):find("f3", 1, true) then
+            return cb(it)
+          end
+        end
+        error("f3 not offered: " .. table.concat(offered, " | "))
+      end
+      H.keys("m")
+      H.settle()
+      vim.ui.select, require("rift.ops").confirm = real_select, real_confirm
+      H.contains(table.concat(offered, "\n"), "f3 above")
+      H.ok(not asked, "f2 doesn't touch app.lua, so no warning")
+      H.eq("", H.sh(dir, [[jj diff --name-only -r 'description(exact:"f1
+")' 2>/dev/null]]), "f1 is empty now")
+      H.contains(H.sh(dir, [[jj diff --name-only -r 'description(exact:"f3
+")' 2>/dev/null]]), "src/app.lua")
+      H.eq("local M = {}\nfunction M.run()\n  return 2\nend\nreturn M", H.sh(dir, [[jj file show -r 'description(exact:"f3
+")' src/app.lua 2>/dev/null]]))
+    end,
+  },
+  {
     "jj: m moves a file into an older change on the branch",
     function()
       if vim.fn.executable("jj") == 0 then

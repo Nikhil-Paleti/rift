@@ -120,7 +120,7 @@ panel's, the line and hunk keys in a diff, or what marked files will do.
 | `u` | unstage | undo the last operation |
 | `S` | stage everything | split into a new change before `@` |
 | `U` | unstage everything | |
-| `m` | | move into another change on the branch |
+| `m` | | move into another change on the branch: below `@`, or above it (a later change built on `@`, like the next PR in a stack; it warns first when a change in between touches the same files) |
 | `x` | discard (asks first) | restore it (asks first, `u` undoes) |
 | `c` | commit (everything tracked when nothing is staged) | describe `@` and start a new change |
 | `a` | amend HEAD | |

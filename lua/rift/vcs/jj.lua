@@ -204,6 +204,22 @@ function Jj:commits(from, to, limit)
   return parse_log(res.stdout)
 end
 
+--- The changes built on top of @ (its descendants), nearest first: where m can move
+--- work up a chain of stacked changes.
+function Jj:above(limit)
+  local res = self:run({ "log", "--no-graph", "-r", "descendants(@) ~ @ ~ immutable()", "-n", tostring(limit or config.options.log_limit), "-T", LOG_T })
+  if res.code ~= 0 then
+    return {}
+  end
+  local list = parse_log(res.stdout)
+  -- jj lists newest first; nearest to @ first reads better here.
+  local out = {}
+  for i = #list, 1, -1 do
+    out[#out + 1] = list[i]
+  end
+  return out
+end
+
 --- Where @ forked from trunk: (fork point id, trunk revset).
 function Jj:branch_base()
   local trunk = self:trunk()

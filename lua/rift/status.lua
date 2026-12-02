@@ -1091,22 +1091,69 @@ local function jj_move(view, sel)
     return util.notify("select lines in a file of @ to move them")
   end
   util.spawn(function()
-    local commits = vim.tbl_filter(function(c)
+    -- Changes above @ (built on it, like the later PRs in a stack) and below it.
+    local above = a.above and a:above() or {}
+    local below = vim.tbl_filter(function(c)
       return c.id ~= a.wc
     end, (a:log()))
-    if #commits == 0 then
+    if #above + #below == 0 then
       return util.notify("no other changes on this branch")
     end
     local items = {}
-    for _, c in ipairs(commits) do
+    local function add(c, where)
       items[#items + 1] = {
-        chunks = { { c.short .. "  ", "RiftHash" }, { c.subject ~= "(no description)" and c.subject or "(no description)", "RiftFile" } },
+        chunks = {
+          { where == "above" and "↑ " or "↓ ", "RiftKey" },
+          { c.short .. "  ", "RiftHash" },
+          { c.subject ~= "(no description)" and c.subject or "(no description)", "RiftFile" },
+          { "  " .. where, "RiftDim" },
+        },
         commit = c,
+        above = where == "above",
         preview_cmd = a:show_cmd(c.id),
       }
     end
+    for i = #above, 1, -1 do
+      add(above[i], "above")
+    end
+    for _, c in ipairs(below) do
+      add(c, "below")
+    end
+    local paths = {}
+    if files then
+      for _, x in ipairs(files) do
+        if x.section == "wc" then
+          paths[#paths + 1] = x.path
+        end
+      end
+    else
+      local cur, section = selected_file(view)
+      if section == "wc" then
+        paths = vim.tbl_map(function(x)
+          return x.path
+        end, files_in(view, "wc"))
+      elseif cur then
+        paths = { cur.path }
+      end
+    end
     require("rift.picker").select(items, { title = "Rift: move into" }, function(item)
       util.spawn(function()
+        -- Moving up: the changes in between lose these edits. If they touch the same
+        -- files they'll conflict, so say so first.
+        if item.above and #paths > 0 then
+          local args = { "log", "--no-graph", "-r", ("(@..%s) ~ %s"):format(item.commit.id, item.commit.id), "-T", 'change_id.shortest(8) ++ "\n"', "--" }
+          for _, p in ipairs(paths) do
+            args[#args + 1] = jj_fileset(p)
+          end
+          local between = util.lines(a:run(args).stdout)
+          if #between > 0 and not ops.confirm(("%s in between also %s these files, so moving up can leave %s conflicted (u undoes it). Move anyway?"):format(
+            #between == 1 and between[1] or (#between .. " changes"),
+            #between == 1 and "touches" or "touch",
+            #between == 1 and "it" or "them"
+          )) then
+            return
+          end
+        end
         local n
         if sel then
           n = jj_move_hunks(view, f, sel, item.commit.id, "move")
