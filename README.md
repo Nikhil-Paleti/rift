@@ -146,7 +146,9 @@ middle (your real file, so you can also just edit it), theirs on the right.
 Both side panes are worked out from the markers, so everything but the
 conflicts folds away and a conflict you settle stops being highlighted.
 `co` `ct` `cb` `c0` work in the result pane or from the panel and act on the
-conflict the result pane's cursor is on. git's merge, diff3 and zdiff3 markers
+conflict the result pane's cursor is on. The panel has them (and `]x` `[x`
+`gr`, and `?` lists them) only while a file is conflicted, so `c` commits
+without waiting for a second key the rest of the time. git's merge, diff3 and zdiff3 markers
 and jj's diff, snapshot and git markers are all understood.
 
 In jj, a conflict can sit on any change. `X` on a conflicted commit in the
@@ -196,7 +198,7 @@ In the diff panel (`?` shows them all):
 | `]r` `[r` | step to newer / older commit |
 | `<BS>` | back to the whole range (or out of history) |
 | `H` | history of this file (this branch; `W` for all of it) |
-| `L` | the commit graph |
+| `2` | the commit graph |
 | `O` | open the whole commit (from history) |
 | `zM` `zR` | fold / unfold all |
 | `i` | tree or flat list |

@@ -266,6 +266,7 @@ function M.load(view, opts)
       return view:show_empty()
     end
     view.status_info = info
+    view:install_panel_keys(M.has_conflicts(view))
     local files = {}
     for _, sec in ipairs(info.sections) do
       if view.section_collapsed[sec.name] == nil and sec.collapsed then
@@ -1140,10 +1141,37 @@ local function describe(name)
   return a and a[1] or require("rift.actions").describe(name)
 end
 
+--- Whether the status view lists a conflicted file (its conflict keys work then).
+function M.has_conflicts(view)
+  for _, sec in ipairs(view.status_info and view.status_info.sections or {}) do
+    if sec.name == "conflicts" and #sec.files > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+--- The help's groups for what this repo is in now: the conflict keys only with a
+--- conflicted file, C / A only while editing a commit or in a rebase.
+function M.help_groups(view)
+  local conflicts = M.has_conflicts(view)
+  local state = view.status_info and view.status_info.state
+  local groups = {}
+  for _, g in ipairs(M.HELP_GROUPS) do
+    if g[1] ~= "Conflicts" or conflicts then
+      local names = vim.tbl_filter(function(name)
+        return state or (name ~= "finish" and name ~= "abort")
+      end, g[2])
+      groups[#groups + 1] = { g[1], names }
+    end
+  end
+  return groups
+end
+
 function M.help(view)
   local jj = view.adapter.kind == "jj"
   require("rift.help").open(nil, {
-    groups = M.HELP_GROUPS,
+    groups = M.help_groups(view),
     scopes = { "status", "conflict", "panel" },
     adapter = view.adapter,
     describe = describe,

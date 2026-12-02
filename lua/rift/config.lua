@@ -63,7 +63,6 @@ M.defaults = {
       ["H"] = "history",
       ["O"] = "open_commit",
       ["W"] = "widen",
-      ["L"] = "log",
       ["1"] = "status",
       ["2"] = "log",
       ["3"] = "branches",

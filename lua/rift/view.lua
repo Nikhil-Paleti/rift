@@ -131,19 +131,40 @@ end
 
 -- Keymaps -----------------------------------------------------------------------
 
-function View:install_panel_keys()
+-- The status view's conflict keys (co, ct, cb, c0, ]x, [x, gr) exist only while it lists a
+-- conflicted file. Mapped all the time, they'd make c (commit) wait for a second key.
+local CONFLICT_ACTIONS = {
+  ours = true,
+  theirs = true,
+  both = true,
+  none = true,
+  next_conflict = true,
+  prev_conflict = true,
+  mark_resolved = true,
+}
+View.CONFLICT_ACTIONS = CONFLICT_ACTIONS
+
+--- Map the panel's keys; `conflicts` adds the status view's conflict keys.
+function View:install_panel_keys(conflicts)
+  conflicts = conflicts == true
+  if self.panel_conflict_keys == conflicts then
+    return
+  end
+  self.panel_conflict_keys = conflicts
   local buf = self.panel_buf
   local km = config.options.keymaps
-  local keys = {}
+  local keys, dropped = {}, {}
   for lhs, action in pairs(km.panel) do
     if action then
       keys[lhs] = { panel = action }
     end
   end
   for lhs, action in pairs(km.status or {}) do
-    if action then
+    if action and (conflicts or not CONFLICT_ACTIONS[action]) then
       keys[lhs] = keys[lhs] or {}
       keys[lhs].status = action
+    elseif action then
+      dropped[#dropped + 1] = lhs
     end
   end
   for lhs, action in pairs(km.pr or {}) do
@@ -169,6 +190,18 @@ function View:install_panel_keys()
         require("rift.actions").run(k.panel)
       end
     end, { buffer = buf, nowait = not prefix, silent = true, desc = "rift: " .. (k.status or k.panel or k.pr) })
+  end
+  for _, lhs in ipairs(dropped) do
+    if not keys[lhs] then
+      pcall(vim.keymap.del, "n", lhs, { buffer = buf })
+    end
+  end
+  -- Distros map H / L to the previous / next buffer (LazyVim does), which would swap the
+  -- panel's buffer out from under it. Where rift leaves them free, they do nothing here.
+  for _, lhs in ipairs({ "H", "L" }) do
+    if not keys[lhs] then
+      vim.keymap.set("n", lhs, "<Nop>", { buffer = buf })
+    end
   end
 end
 
@@ -408,6 +441,7 @@ function View:load(spec, opts)
   end
   local keep_path = opts.path or (opts.keep and self.files[self.current or 0] and self.files[self.current].path)
   self.mode = "files"
+  self:install_panel_keys(false)
   self.history = nil
   self.spec = spec
   self.error = nil
@@ -986,6 +1020,7 @@ function View:load_history(path, opts)
   end
   local keep_id = opts.keep and self.history and self.history.entries and self.history.entries[self.current or 0]
   self.mode = "history"
+  self:install_panel_keys(false)
   self.steps = nil
   self.error = nil
   self.history = { path = path, back = back, entries = opts.keep and self.history and self.history.entries or nil }

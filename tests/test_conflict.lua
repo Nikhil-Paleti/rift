@@ -103,6 +103,39 @@ local cases = {
     end,
   },
   {
+    "the panel has conflict keys only while a file is conflicted, so c never waits",
+    function()
+      local status = require("rift.status")
+      local function map(v, lhs)
+        return api.nvim_buf_call(v.panel_buf, function()
+          return vim.fn.maparg(lhs, "n", false, true)
+        end)
+      end
+      local function groups(v)
+        local out = {}
+        for _, g in ipairs(status.help_groups(v)) do
+          out[g[1]] = g[2]
+        end
+        return out
+      end
+      local v = H.status(H.git_repo())
+      H.eq(1, map(v, "c").nowait, "c commits at once")
+      H.eq(vim.empty_dict(), map(v, "co"))
+      H.eq(vim.empty_dict(), map(v, "]x"))
+      H.eq(nil, groups(v).Conflicts)
+      H.not_contains(groups(v).Commits, "finish")
+      H.not_contains(groups(v).Commits, "abort")
+      H.eq("", map(v, "L").rhs:gsub("<Nop>", "")) -- 2 is the graph; L can't switch the panel's buffer
+      vim.cmd("RiftClose")
+
+      v = H.status(git_merge_conflict())
+      H.eq(0, map(v, "c").nowait, "c waits for co / ct / cb / c0")
+      H.eq("rift: ours", map(v, "co").desc)
+      H.ok(groups(v).Conflicts, "help lists the conflict keys")
+      H.not_contains(groups(v).Commits, "finish") -- C / A are for rebases and edits, not merges
+    end,
+  },
+  {
     "git: co, ]x and gr work from the panel too, without leaving it",
     function()
       local dir = git_merge_conflict()
