@@ -267,6 +267,8 @@ function M.load(view, opts)
     view.loading = false
     if not info then
       view.error, view.files, view.order = err, {}, {}
+      -- No files, so no conflicts: drop keys a conflicted load put on the panel.
+      view:install_panel_keys(false)
       view:render()
       return view:show_empty()
     end
