@@ -61,6 +61,12 @@ local function handle(picker)
     open = function()
       return not picker.closed
     end,
+    -- Empty the search box, so what was typed doesn't go on filtering new rows.
+    clear = function()
+      pcall(function()
+        picker.input:set("", "")
+      end)
+    end,
   }
 end
 

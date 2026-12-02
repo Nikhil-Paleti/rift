@@ -159,7 +159,16 @@ function M.pick(src, slug, index, query)
     util.spawn(function()
       local l, t = src.search(v.q)
       if not l then
-        return util.warn(t)
+        util.warn(t)
+        -- Not cached: coming back to it tries again.
+        if h.open() and at.index == i and at.query == q then
+          h.set({ {
+            chunks = { { "  Couldn't load " .. v.name .. " · Tab to move on, back here to try again", "RiftDim" } },
+            preview_lines = { "# " .. v.name, "", tostring(t) },
+            failed = true,
+          } }, title)
+        end
+        return
       end
       cache[k] = rows(src, v, l, t, true)
       -- Only if it's still the list on screen: Tab may have moved on while this loaded.
@@ -182,6 +191,8 @@ function M.pick(src, slug, index, query)
       return src.open(tonumber(n))
     end
     if text ~= "" then
+      -- GitHub matched it (in bodies too); typed text would filter those rows away.
+      h.clear()
       return show(h, 0, text)
     end
     h.close()
