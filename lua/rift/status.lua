@@ -130,6 +130,10 @@ local function load_git(a)
   return info
 end
 
+-- One jj call loads the whole status: it snapshots the working copy and prints @ and
+-- @- with their changed files and line counts. Every jj command pays to load the repo's
+-- view (slow with tens of thousands of remote bookmarks), so fewer calls is what makes
+-- the status fast in a big repo.
 local JJ_T = table.concat({
   "commit_id",
   "change_id.shortest(8)",
@@ -139,28 +143,47 @@ local JJ_T = table.concat({
   'if(empty, "1", "")',
   'if(immutable, "1", "")',
   'if(conflict, "1", "")',
-}, ' ++ "\\x1f" ++ ') .. ' ++ "\\n"'
+  'if(current_working_copy, "1", "")',
+  -- The diff against the parents (only used when there's exactly one parent).
+  'if(parents.len() == 1, self.diff().summary(), "")',
+  'if(parents.len() == 1, self.diff().git(0), "")',
+}, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
 
-local function jj_commit(a, rev)
-  local res = a:run({ "log", "--no-graph", "-r", rev, "-T", JJ_T })
-  local f = vim.split(util.lines(res.stdout)[1] or "", "\31", { plain = true })
-  if not f[1] or f[1] == "" then
-    return nil
+local function parse_commits(out)
+  local list = {}
+  for rec in out:gmatch("([^\30]+)") do
+    rec = rec:gsub("^\n+", "")
+    local f = vim.split(rec, "\31", { plain = true })
+    if f[1] and f[1] ~= "" then
+      list[#list + 1] = {
+        id = f[1],
+        short = f[2],
+        subject = f[3] ~= "" and f[3] or nil,
+        bookmarks = f[4] ~= "" and f[4] or nil,
+        parents = vim.split(f[5] or "", " ", { trimempty = true }),
+        empty = f[6] == "1",
+        immutable = f[7] == "1",
+        conflict = f[8] == "1",
+        wc = f[9] == "1",
+        summary = f[10] or "",
+        git = f[11] or "",
+      }
+    end
   end
-  return {
-    id = f[1],
-    short = f[2],
-    subject = f[3] ~= "" and f[3] or nil,
-    bookmarks = f[4] ~= "" and f[4] or nil,
-    parents = vim.split(f[5] or "", " ", { trimempty = true }),
-    empty = f[6] == "1",
-    immutable = f[7] == "1",
-    conflict = f[8] == "1",
-  }
+  return list
 end
 
-local function with_stats(a, files, left, right)
-  local stats = a:stats(left, right)
+--- Changed files (with line counts) of `c` against its first parent. One-parent commits
+--- carry them from the status call; merges (rare) ask jj for the first-parent diff.
+local function files_of(a, c, parent_id)
+  local Jj = require("rift.vcs.jj")
+  local files, stats
+  if #c.parents == 1 and c.parents[1] == parent_id then
+    files, stats = Jj._parse_summary(c.summary), Jj._parse_stats(c.git)
+  else
+    files = a:changed_files(parent_id, c.id) or {}
+    stats = #files > 0 and a:stats(parent_id, c.id) or {}
+  end
   for _, f in ipairs(files) do
     local s = stats[f.path]
     if s then
@@ -171,22 +194,39 @@ local function with_stats(a, files, left, right)
 end
 
 local function load_jj(a)
-  local wc = jj_commit(a, a.wc)
+  -- Snapshots the working copy (no --ignore-working-copy), like a:snapshot().
+  local res = a:run({ "log", "--no-graph", "-r", "@ | @-", "-T", JJ_T }, true)
+  if res.code ~= 0 then
+    return nil, util.first_line(res.stderr)
+  end
+  local wc, by_id = nil, {}
+  for _, c in ipairs(parse_commits(res.stdout)) do
+    by_id[c.id] = c
+    if c.wc then
+      wc = c
+    end
+  end
   if not wc then
     return nil, "couldn't read @"
   end
-  local parent = wc.parents[1] and jj_commit(a, wc.parents[1])
-  local res = util.all({
+  a.wc = wc.id
+  local parent = wc.parents[1] and by_id[wc.parents[1]]
+  local base = parent and parent.id or a:working_base()
+  local jobs = {
     function()
-      return with_stats(a, a:changed_files(parent and parent.id or a:working_base(), a.wc) or {}, parent and parent.id or a:working_base(), a.wc)
+      return files_of(a, wc, base)
     end,
     function()
       if not (parent and parent.parents[1]) then
         return {}
       end
-      return with_stats(a, a:changed_files(parent.parents[1], parent.id) or {}, parent.parents[1], parent.id)
+      return files_of(a, parent, parent.parents[1])
     end,
     function()
+      -- Only a conflicted @ can have files to resolve: skip the call otherwise.
+      if not wc.conflict then
+        return {}
+      end
       local r = a:run({ "resolve", "--list", "-r", a.wc })
       local out = {}
       if r.code == 0 then
@@ -202,24 +242,30 @@ local function load_jj(a)
     function()
       return ops.state(a) or false
     end,
-  })
+  }
+  local res2 = util.all(jobs)
   local function tag(list, section)
     for _, f in ipairs(list) do
       f.section = section
     end
     return list
   end
+  -- The diff text isn't needed after this.
+  wc.summary, wc.git = nil, nil
+  if parent then
+    parent.summary, parent.git = nil, nil
+  end
   local info = {
     wc = wc,
     parent = parent,
-    state = res[4] or nil,
+    state = res2[4] or nil,
     sections = {
-      { name = "conflicts", title = "Conflicts", files = res[3] or {}, hide_empty = true },
-      { name = "wc", title = "Working copy @", files = tag(res[1] or {}, "wc") },
+      { name = "conflicts", title = "Conflicts", files = res2[3] or {}, hide_empty = true },
+      { name = "wc", title = "Working copy @", files = tag(res2[1] or {}, "wc") },
       {
         name = "parent",
         title = "Parent @- " .. (parent and parent.short or ""),
-        files = tag(res[2] or {}, "parent"),
+        files = tag(res2[2] or {}, "parent"),
         collapsed = true,
         hide_empty = true,
       },
@@ -252,12 +298,14 @@ function M.load(view, opts)
   end
   util.spawn(function()
     local a = view.adapter
-    local ok, err = a:snapshot()
-    local info
-    if ok then
-      if a.kind == "jj" then
-        info, err = load_jj(a)
-      else
+    local info, err
+    if a.kind == "jj" then
+      -- load_jj snapshots in the same call it reads the status with.
+      info, err = load_jj(a)
+    else
+      local ok
+      ok, err = a:snapshot()
+      if ok then
         info, err = load_git(a)
       end
     end
