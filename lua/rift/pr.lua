@@ -670,7 +670,8 @@ end
 
 --- A markdown split at the bottom of the rift tab. <C-s> (or :w) sends, q
 --- cancels and keeps the draft.
----@param opts { title: string, verb: string, key: string, initial?: string, allow_empty?: boolean,
+---@param v? table the rift view to open it under (nil: under the current window)
+---@param opts { title: string, verb: string, key: string, initial?: string, allow_empty?: boolean, scheme?: string,
 ---  submit: fun(text: string): boolean, on_close?: fun() } submit runs in a coroutine; true closes the editor.
 local function compose(v, opts)
   if M.composer then
@@ -682,14 +683,14 @@ local function compose(v, opts)
   vim.bo[buf].buftype = "acwrite"
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].swapfile = false
-  pcall(api.nvim_buf_set_name, buf, "rift://pr/" .. opts.key)
+  pcall(api.nvim_buf_set_name, buf, "rift://" .. (opts.scheme or "pr") .. "/" .. opts.key)
   local initial = M.drafts[opts.key] or opts.initial or ""
   api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(initial, "\n", { plain = true }))
   vim.bo[buf].modified = false
   pcall(function()
     vim.bo[buf].filetype = "markdown"
   end)
-  if v:valid() then
+  if v and v:valid() then
     api.nvim_set_current_win(v.wins.right)
   end
   vim.cmd("botright 10split")
@@ -742,6 +743,8 @@ local function compose(v, opts)
   end
   return c
 end
+
+M.compose = compose
 
 -- Actions ------------------------------------------------------------------------------------
 
@@ -1139,6 +1142,18 @@ end
 
 local conversation
 
+--- `body` as a Markdown quote with a blank line under it, or nil when it's empty.
+function M.quote(body)
+  if vim.trim(body or "") == "" then
+    return nil
+  end
+  local q = {}
+  for _, l in ipairs(vim.split(vim.trim(body:gsub("\r", "")), "\n", { plain = true })) do
+    q[#q + 1] = l == "" and ">" or ("> " .. l)
+  end
+  return table.concat(q, "\n") .. "\n\n"
+end
+
 --- Write a comment on the PR itself; `quote` starts it with a quoted entry.
 local function conversation_comment(v, quote)
   local st = M.state(v)
@@ -1148,14 +1163,7 @@ local function conversation_comment(v, quote)
   local reopen = M.conversation ~= nil
   local row = reopen and api.nvim_win_get_cursor(M.conversation.win)[1] or nil
   close_conversation()
-  local initial
-  if quote and vim.trim(quote.body) ~= "" then
-    local q = {}
-    for _, l in ipairs(vim.split(vim.trim(quote.body:gsub("\r", "")), "\n", { plain = true })) do
-      q[#q + 1] = l == "" and ">" or ("> " .. l)
-    end
-    initial = table.concat(q, "\n") .. "\n\n"
-  end
+  local initial = quote and M.quote(quote.body)
   local sent = false
   local c = compose(v, {
     title = quote and ("reply to " .. quote.author .. " on #" .. st.number) or ("comment on #" .. st.number),

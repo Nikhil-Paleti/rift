@@ -33,6 +33,12 @@ end
 
 local function reset_gh()
   require("rift.issues").close()
+  local c = require("rift.pr").composer
+  if c then
+    pcall(vim.api.nvim_win_close, c.win, true)
+    require("rift.pr").composer = nil
+  end
+  require("rift.pr").drafts = {}
   require("rift.config").options.pr.gh = "gh"
   require("rift.gh").repos = {}
   vim.env.RIFT_GH_DIR = nil
@@ -98,6 +104,32 @@ local function open_issue(dir, d, n)
   local r = require("rift.issues").reader
   assert(r, "the issue did not open\n" .. table.concat(H.notes, "\n") .. "\n" .. calls(d))
   return r
+end
+
+--- Type `text` into the open comment editor and send it with <C-s>.
+local function write_and_send(text)
+  local c = require("rift.pr").composer
+  assert(c, "no comment editor open")
+  vim.cmd("stopinsert")
+  api.nvim_buf_set_lines(c.buf, 0, -1, false, vim.split(text, "\n"))
+  api.nvim_set_current_win(c.win)
+  H.keys("<C-s>")
+end
+
+--- Wait for rift's note `note`, then the JSON body of the last gh call that sent one.
+local function sent(d, note)
+  local ok = vim.wait(10000, function()
+    for _, n in ipairs(H.notes) do
+      if n:find(note, 1, true) then
+        return true
+      end
+    end
+  end, 10)
+  local log = calls(d)
+  assert(ok, ("no %q note\nnotes: %s\ngh log:\n%s"):format(note, table.concat(H.notes, " | "), log))
+  local okj, body = pcall(vim.json.decode, H.read(d, "input.json"))
+  assert(okj, "gh got no JSON body\ngh log:\n" .. log)
+  return body, log
 end
 
 local function text(r)
@@ -253,11 +285,63 @@ return {
     end,
   },
   {
+    "c comments on the issue; it shows once GitHub has it and the window comes back",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_issue(d)
+      open_issue(dir, d)
+      local issues = require("rift.issues")
+      H.keys("c")
+      H.eq(nil, issues.reader, "the issue window steps aside while you write")
+      write_issue(d, { comments = { comment(301, "bob", "Same here on 0.12."), comment(304, "nikhil", "Still flickers for me after the fix") } })
+      write_and_send("Still flickers for me after the fix")
+      local body, log = sent(d, "commented on #12")
+      H.contains(log, "CALL api --hostname ghe.example.com --method POST repos/acme/widget/issues/12/comments --input -")
+      H.eq("Still flickers for me after the fix", body.body)
+      H.settle()
+      local r = issues.reader
+      assert(r, "the issue window comes back after sending")
+      H.contains(text(r), "Still flickers for me after the fix")
+      H.contains(api.nvim_get_current_line(), "nikhil commented", "the cursor lands on the newest comment")
+      reset_gh()
+    end,
+  },
+  {
+    "r quotes the comment under the cursor; q keeps the draft for next time",
+    function()
+      local dir, d = H.git_repo(), gh_dir()
+      write_issue(d)
+      open_issue(dir, d)
+      local issues, pr = require("rift.issues"), require("rift.pr")
+      H.keys("]]")
+      H.keys("]]")
+      H.keys("r")
+      local cm = pr.composer
+      assert(cm, "no comment editor")
+      local draft = table.concat(api.nvim_buf_get_lines(cm.buf, 0, -1, false), "\n")
+      H.contains(draft, "> Same here on 0.12.\n> It flickers on every keypress.")
+      vim.cmd("stopinsert")
+      api.nvim_buf_set_lines(cm.buf, -2, -1, false, { "Which terminal?" })
+      api.nvim_set_current_win(cm.win)
+      H.keys("q")
+      H.settle()
+      assert(issues.reader, "the issue window comes back after cancelling")
+      H.contains(api.nvim_get_current_line(), "bob commented", "back on the comment you were on")
+      H.keys("r")
+      H.contains(table.concat(api.nvim_buf_get_lines(pr.composer.buf, 0, -1, false), "\n"), "Which terminal?")
+      write_and_send("> Same here on 0.12.\n\nWhich terminal?")
+      local body = sent(d, "commented on #12")
+      H.eq("> Same here on 0.12.\n\nWhich terminal?", body.body)
+      reset_gh()
+    end,
+  },
+  {
     "? lists the issue keys",
     function()
       local lines = require("rift.help").lines(require("rift.issues").help_spec())
       H.contains(lines, "Issue")
       H.contains(lines, "open the issue on GitHub")
+      H.contains(lines, "reply, quoting the comment under the cursor")
       H.contains(lines, "fetch the issue again")
     end,
   },
