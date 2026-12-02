@@ -975,7 +975,14 @@ local function jj_move_hunks(view, f, sel, into, label)
   local abs = util.join(a.root, f.path)
   local full = right
   vim.fn.writefile(partial, abs)
-  local res = a:run({ "squash", "--into", into, "--use-destination-message", "--", jj_fileset(f.path) }, true)
+  local args = { "squash", "--into", into, "--use-destination-message" }
+  -- Editing a commit (e in the graph): keep it even if this empties it, so it stays in
+  -- the chain and C still goes back.
+  if ops.editing(a) then
+    args[#args + 1] = "--keep-emptied"
+  end
+  vim.list_extend(args, { "--", jj_fileset(f.path) })
+  local res = a:run(args, true)
   vim.fn.writefile(full, abs)
   a:snapshot()
   if res.code ~= 0 then
@@ -1001,7 +1008,12 @@ local function jj_whole(view, into, label, files)
     return false
   end
   save_buf(view)
-  local args = { "squash", "--into", into, "--use-destination-message", "--" }
+  local args = { "squash", "--into", into, "--use-destination-message" }
+  -- Editing a commit (e in the graph): keep it even if this empties it.
+  if ops.editing(a) then
+    args[#args + 1] = "--keep-emptied"
+  end
+  args[#args + 1] = "--"
   for _, x in ipairs(list) do
     args[#args + 1] = jj_fileset(x.path)
     if x.old_path then

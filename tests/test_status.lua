@@ -441,6 +441,44 @@ return {
     end,
   },
   {
+    "jj: e, then m the commit's only file away keeps the commit, and C still goes back (even after a restart)",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      local start = H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null")
+      local l = H.open_log(dir)
+      H.log_goto(l, "f1")
+      H.keys("e")
+      H.settle()
+      H.eq("f1", H.sh(dir, "jj log --no-graph -r @ -T 'description.first_line()' 2>/dev/null"))
+      local v = H.status(dir)
+      H.goto_row(v, "app.lua")
+      local real = vim.ui.select
+      vim.ui.select = function(items, opts, cb)
+        for _, it in ipairs(items) do
+          if opts.format_item(it):find("f3", 1, true) then
+            return cb(it)
+          end
+        end
+      end
+      H.keys("m")
+      H.settle()
+      vim.ui.select = real
+      -- f1 is empty now but still there, still @, still being edited.
+      H.eq("f1", H.sh(dir, "jj log --no-graph -r @ -T 'description.first_line()' 2>/dev/null"))
+      H.eq("", H.sh(dir, "jj diff --name-only -r @ 2>/dev/null"))
+      -- A restart forgets what's in memory; the edit is on disk too.
+      require("rift.ops").edits = {}
+      vim.api.nvim_set_current_win(v.wins.panel)
+      H.keys("C")
+      H.settle()
+      H.eq(start, H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null"), "back where it started")
+      H.eq(0, vim.fn.filereadable(dir .. "/.jj/rift-edit.json"), "the edit record is gone")
+    end,
+  },
+  {
     "jj: m moves a file up a chain: from the change being edited into one above it",
     function()
       if vim.fn.executable("jj") == 0 then

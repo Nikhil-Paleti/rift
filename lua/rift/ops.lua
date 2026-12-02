@@ -217,13 +217,46 @@ local function jj_op(a)
   return util.lines(res.stdout)[1]
 end
 
-local function jj_state(a)
+-- An edit in progress (e in the graph) is kept in .jj/rift-edit.json too, so C still
+-- knows where to go back after Neovim restarts.
+local function edit_file(a)
+  return a.root .. "/.jj/rift-edit.json"
+end
+
+local function edit_get(a)
   local e = M.edits[a.root]
+  if e == nil then
+    local ok, data = pcall(function()
+      return vim.json.decode(table.concat(vim.fn.readfile(edit_file(a)), "\n"))
+    end)
+    e = ok and type(data) == "table" and data or false
+    M.edits[a.root] = e
+  end
+  return e or nil
+end
+
+local function edit_set(a, e)
+  M.edits[a.root] = e or false
+  if e then
+    pcall(vim.fn.writefile, { vim.json.encode(e) }, edit_file(a))
+  else
+    pcall(vim.fn.delete, edit_file(a))
+  end
+end
+
+--- Whether a jj edit (e in the graph) is in progress here.
+function M.editing(a)
+  return a.kind == "jj" and edit_get(a) ~= nil
+end
+
+local function jj_state(a)
+  local e = edit_get(a)
   if not e then
     return nil
   end
-  if jj_change(a, "@") ~= e.target then
-    M.edits[a.root] = nil
+  -- Back where it started (by hand, outside rift): the edit is over.
+  if e.back and jj_change(a, "@") == e.back then
+    edit_set(a, nil)
     return nil
   end
   return { kind = "edit", target = { short = e.short, subject = e.subject }, back = e.back_short, editing = true, conflicts = 0 }
@@ -249,8 +282,8 @@ local function jj_edit(a, c)
     fail("couldn't edit " .. c.short, res)
     return M.refresh_all()
   end
-  local prev = M.edits[a.root]
-  M.edits[a.root] = {
+  local prev = edit_get(a)
+  edit_set(a, {
     target = target,
     -- Editing again from inside an edit keeps the original place to go back to.
     back = prev and prev.back or back,
@@ -259,14 +292,14 @@ local function jj_edit(a, c)
     op = prev and prev.op or op,
     short = c.short,
     subject = c.subject,
-  }
+  })
   util.notify(("editing %s %s: your changes go straight into it, C goes back, A undoes the edit"):format(c.short, c.subject or ""))
   M.refresh_all()
   return true
 end
 
 local function jj_finish(a)
-  local e = M.edits[a.root]
+  local e = edit_get(a)
   if not (e and jj_state(a)) then
     return util.notify("no edit in progress")
   end
@@ -281,14 +314,14 @@ local function jj_finish(a)
   if res.code ~= 0 then
     fail("couldn't go back", res)
   else
-    M.edits[a.root] = nil
+    edit_set(a, nil)
     util.notify(("finished editing %s"):format(e.short))
   end
   M.refresh_all()
 end
 
 local function jj_abort(a)
-  local e = M.edits[a.root]
+  local e = edit_get(a)
   if not (e and jj_state(a)) then
     return util.notify("no edit in progress")
   end
@@ -299,7 +332,7 @@ local function jj_abort(a)
   if res.code ~= 0 then
     fail("couldn't undo the edit", res)
   else
-    M.edits[a.root] = nil
+    edit_set(a, nil)
     util.notify("undid the edit of " .. e.short)
   end
   M.refresh_all()
@@ -365,7 +398,7 @@ function M.new(a, c)
     if res.code ~= 0 then
       fail("couldn't start a new change", res)
     else
-      M.edits[a.root] = nil
+      edit_set(a, nil)
       util.notify("new change on top of " .. c.short)
     end
     M.refresh_all()
@@ -384,7 +417,7 @@ function M.insert_after(a, c)
     if res.code ~= 0 then
       fail("couldn't insert a change after " .. c.short, res)
     else
-      M.edits[a.root] = nil
+      edit_set(a, nil)
       util.notify("new change after " .. c.short .. "; what was on top of it now sits on the new one")
     end
     M.refresh_all()
