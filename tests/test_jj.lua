@@ -229,6 +229,67 @@ return {
     end,
   },
   {
+    "jj: a file at a commit is read with git in a colocated repo, the same as jj shows it",
+    function()
+      local Jj = require("rift.vcs.jj")
+      local dir = H.jj_repo()
+      H.write(dir, "run.sh", "echo hi\n")
+      H.sh(dir, "chmod +x run.sh && ln -s README.md link && jj commit -m extra 2>/dev/null")
+      local id = vim.trim(H.sh(dir, "jj log --no-graph -r @- -T commit_id 2>/dev/null"))
+      local a = Jj.new(dir)
+      local jj_calls, real = 0, vim.system
+      vim.system = function(cmd, ...)
+        if cmd[1] == "jj" then
+          jj_calls = jj_calls + 1
+        end
+        return real(cmd, ...)
+      end
+      local got = {}
+      local paths = { "README.md", "src/app.lua", "run.sh", "link", "nope.txt", "nodir/x.lua", "src/nope.lua" }
+      local ok, err = pcall(function()
+        for _, p in ipairs(paths) do
+          got[p] = a:show(id, p) or false
+        end
+      end)
+      vim.system = real
+      assert(ok, err)
+      H.eq(0, jj_calls, "no jj call for a plain read")
+      for _, p in ipairs(paths) do
+        local res = real({ "jj", "--ignore-working-copy", "-R", dir, "file", "show", "-r", id, "--", ('root-file:"%s"'):format(p) }, { text = true }):wait()
+        H.eq(res.code == 0 and res.stdout or false, got[p], p)
+      end
+    end,
+  },
+  {
+    "jj: a conflicted commit and a non-colocated repo still read through jj",
+    function()
+      local Jj = require("rift.vcs.jj")
+      local dir = H.jj_repo()
+      local base = vim.trim(H.sh(dir, "jj log --no-graph -r @- -T change_id 2>/dev/null"))
+      H.write(dir, "README.md", "one\n")
+      H.sh(dir, "jj commit -m one 2>/dev/null")
+      local one = vim.trim(H.sh(dir, "jj log --no-graph -r @- -T change_id 2>/dev/null"))
+      H.sh(dir, "jj new " .. base .. " 2>/dev/null")
+      H.write(dir, "README.md", "two\n")
+      H.sh(dir, "jj commit -m two 2>/dev/null")
+      local two = vim.trim(H.sh(dir, "jj log --no-graph -r @- -T change_id 2>/dev/null"))
+      H.sh(dir, "jj rebase -r " .. two .. " -o " .. one .. " 2>/dev/null")
+      local id = vim.trim(H.sh(dir, "jj log --no-graph -r " .. two .. " -T commit_id 2>/dev/null"))
+      local a = Jj.new(dir)
+      H.eq(nil, (a:git_show(id, "README.md")))
+      H.contains(vim.split(a:show(id, "README.md"), "\n"), "two")
+      -- Not colocated: jj keeps git's files inside .jj, so git isn't asked.
+      local plain = H.tmpdir("jjplain")
+      H.sh(plain, "jj git init --no-colocate >/dev/null 2>&1")
+      H.write(plain, "a.txt", "a\n")
+      H.sh(plain, "jj commit -m a 2>/dev/null")
+      local pid = vim.trim(H.sh(plain, "jj log --no-graph -r @- -T commit_id 2>/dev/null"))
+      local b = Jj.new(plain)
+      H.eq(false, b:colocated_git())
+      H.eq("a\n", b:show(pid, "a.txt"))
+    end,
+  },
+  {
     "jj: the commit editor opens and commits without separate snapshots",
     function()
       local dir = H.jj_repo()

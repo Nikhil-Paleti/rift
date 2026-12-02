@@ -374,6 +374,31 @@ function Git:trunk()
   end
 end
 
+--- The nearest local branch below `id` that isn't in trunk, leaving out the branch
+--- that's checked out (rift won't move it), or nil.
+function Git:nearest_bookmark(id)
+  local args = { "log", "--topo-order", "--simplify-by-decoration", "--decorate-refs=refs/heads/", "--format=%D", "-n", "3" }
+  local current = self:current_name()
+  if current ~= "HEAD" then
+    args[#args + 1] = "--decorate-refs-exclude=refs/heads/" .. current
+  end
+  args[#args + 1] = id .. "^@"
+  local trunk = self:trunk()
+  if trunk then
+    vim.list_extend(args, { "--not", trunk })
+  end
+  local res = self:run(args)
+  if res.code ~= 0 then
+    return nil
+  end
+  for _, line in ipairs(util.lines(res.stdout)) do
+    local name = vim.split(line, ", ", { plain = true, trimempty = true })[1]
+    if name and name ~= "" then
+      return name
+    end
+  end
+end
+
 function Git:current_name()
   local res = self:run({ "symbolic-ref", "--quiet", "--short", "HEAD" })
   if res.code == 0 then
