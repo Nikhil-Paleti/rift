@@ -358,6 +358,7 @@ return {
       H.not_contains(help.status, "squash into @-")
       H.not_contains(help.status, "new change on top")
       H.contains(help.log, "reword this commit")
+      H.contains(help.log, "cherry-pick it onto HEAD")
       H.not_contains(help.log, "new change on top")
       H.not_contains(help.log, "split this change")
       H.contains(help.branches, "new branch from this one")

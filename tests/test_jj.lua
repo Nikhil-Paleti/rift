@@ -183,6 +183,7 @@ return {
       H.not_contains(help.status, "stash your changes")
       H.contains(help.log, "describe this commit")
       H.contains(help.log, "new change on top")
+      H.contains(help.log, "cherry-pick it under @")
       H.not_contains(help.log, "reword")
       H.contains(help.branches, "new bookmark at @")
       H.not_contains(help.branches, "checkout")

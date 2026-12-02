@@ -16,7 +16,8 @@ history) opens in the same screen: a file panel, the old side, and your side.
   your branch since its merge base with trunk (`trunk()..@` in jj). `W` widens.
 - A commit graph (`:RiftLog`) from the merge base up: the cursor previews a commit,
   `<CR>` opens its diff, and `e` edits it (jj: `jj edit`; git: an interactive
-  rebase that stops there, with `C` to finish and `A` to abort).
+  rebase that stops there, with `C` to finish and `A` to abort). `c` cherry-picks
+  a commit from another branch onto yours.
 - A branches view (`3`, or `:RiftBranches`): your branches (jj bookmarks), the
   remote branches they track and trunk, with how far each is ahead or behind;
   checkout, new, rename, delete, track, search, and push / fetch / pull menus
@@ -214,6 +215,7 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `s` | squash it into its parent, keeping the parent's message |
 | `x` | drop (git) or abandon (jj) it, after asking |
 | `r` | rebase it and what's above it onto a branch you pick |
+| `c` | cherry-pick it: git onto `HEAD`, jj under `@` with `jj duplicate`. Conflicts stop like a rebase (`C` finishes, `A` aborts); `u` undoes it |
 | `b` | git: new branch here · jj: set a bookmark here |
 | `S` | jj: split it (makes it `@` and opens the status view) |
 | `P` | the reorder plan for the whole branch, starting on this commit |

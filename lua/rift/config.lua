@@ -149,6 +149,7 @@ M.defaults = {
       ["s"] = "squash",
       ["x"] = "drop",
       ["r"] = "rebase",
+      ["c"] = "cherry_pick", -- git: onto HEAD · jj: jj duplicate under @
       ["S"] = "split",
       ["P"] = "plan",
       ["b"] = "bookmark",
