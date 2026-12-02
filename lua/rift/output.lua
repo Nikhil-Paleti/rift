@@ -150,12 +150,13 @@ end
 ---@param a table adapter
 ---@param label string what the log line says, e.g. "push origin feature"
 ---@param args string[] arguments to git / jj
----@param opts? { kind?: string, snapshot?: boolean, quiet?: boolean, retry?: fun(res: table, notes: string[]): string[]|false|nil }
+---@param opts? { kind?: string, snapshot?: boolean, quiet?: boolean, retry?: fun(res: table, notes: string[]): string[]|false|nil, finish?: fun(res: table): string|nil }
 ---@return table res { code, stdout, stderr }, table entry
 ---
 --- opts.retry is asked after a failed run: new args run again (still one log
 --- line), false ends it as a success, nil leaves the failure. Lines it adds to
---- `notes` go in front of the output.
+--- `notes` go in front of the output. opts.finish reads the result first and
+--- may say the one-line result itself (and empty a huge stdout).
 function M.run(a, label, args, opts)
   opts = opts or {}
   local root = a.root
@@ -191,7 +192,8 @@ function M.run(a, label, args, opts)
   end
   entry.running = false
   entry.ok = res.code == 0
-  entry.note = M.summarize(opts.kind, res)
+  local note = opts.finish and opts.finish(res)
+  entry.note = note or M.summarize(opts.kind, res)
   entry.lines = lines_of(res)
   emit(root, "change")
   if not opts.quiet and not current_tab_shows_output() then
