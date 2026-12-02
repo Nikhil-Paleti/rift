@@ -154,6 +154,15 @@ function M.pr(number, opts)
   return require("rift.pr").open(number, opts)
 end
 
+--- GitHub issues: number (or "#12") opens it, nothing lists your open issues
+--- to pick from (Tab for the other lists, C-s to search GitHub).
+---@param number? integer|string
+---@param opts? { adapter?: table }
+function M.issues(number, opts)
+  ensure_setup()
+  return require("rift.issues").open(number, opts)
+end
+
 --- The revision picker. Reuses the rift view in this tab, if any.
 function M.pick(opts)
   ensure_setup()

@@ -47,6 +47,10 @@ vim.api.nvim_create_user_command("RiftPR", function(o)
   rift().pr(o.args ~= "" and o.args or nil)
 end, { nargs = "?", desc = "rift: review a GitHub PR (number), or pick from your PRs, review requests or all open" })
 
+vim.api.nvim_create_user_command("RiftIssues", function(o)
+  rift().issues(o.args ~= "" and o.args or nil)
+end, { nargs = "?", desc = "rift: read a GitHub issue (number), or pick from your issues, assigned, open or closed" })
+
 vim.api.nvim_create_user_command("RiftClose", function()
   rift().close()
 end, { desc = "rift: close the rift tab" })
