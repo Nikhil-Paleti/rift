@@ -351,6 +351,30 @@ local cases = {
     end,
   },
   {
+    "git: a fetched remote branch gets ↓ when the last names refresh saw it at a commit you don't have",
+    function()
+      local dir = H.git_repo()
+      local bare = H.bare_remote(dir)
+      H.sh(dir, "git push -q origin main feature && git fetch -q origin")
+      local s = H.screen(dir)
+      menu("F", "n")
+      H.contains(H.screen_lines(s), "⇡ origin/feature  ← feature")
+      H.not_contains(H.screen_lines(s), "↓\n")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m theirs && git push -q origin feature")
+      menu("F", "n")
+      H.contains(H.screen_lines(s), "⇡ origin/feature  ← feature ↓")
+      H.screen_goto(s, "⇡ origin/feature")
+      H.contains(H.side_lines(s), "↓ origin has newer commits · f fetches them")
+      H.not_contains(H.screen_lines(s), "⇡ origin/main  trunk ↓")
+      -- Fetching it clears the mark, even when the remote moved again since the refresh.
+      H.sh(other, "cd c && git commit -q --allow-empty -m again && git push -q origin feature")
+      menu("F", "F")
+      H.eq(H.sh(bare, "git rev-parse feature"), git(dir, "rev-parse origin/feature"))
+      H.not_contains(H.screen_lines(s), "← feature ↓")
+    end,
+  },
+  {
     "git: F with nothing tracked and no remote trunk yet says so, or drops the trunk that's missing",
     function()
       local dir = H.git_repo()
@@ -668,6 +692,25 @@ local cases = {
       H.screen_goto(s, "⇡ newone@origin")
       H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
       H.contains(cursor_hls(s), "RiftRev")
+    end,
+  },
+  {
+    "jj: a fetched remote bookmark gets ↓ when the last names refresh saw it at a commit you don't have",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature")
+      jj(dir, "git fetch")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m theirs && git push -q origin feature")
+      local s = H.screen(dir)
+      menu("F", "n")
+      H.contains(H.screen_lines(s), "⇡ feature@origin  not tracked ↓")
+      H.not_contains(H.screen_lines(s), "trunk ↓")
+      H.screen_goto(s, "⇡ feature@origin")
+      H.keys("f")
+      H.settle()
+      H.not_contains(H.screen_lines(s), "not tracked ↓")
     end,
   },
   {
