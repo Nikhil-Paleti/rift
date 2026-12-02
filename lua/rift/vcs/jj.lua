@@ -652,6 +652,19 @@ function Jj:upstream()
   end
 end
 
+--- The nearest local bookmark below `id` that isn't on trunk (b in the graph offers it,
+--- so Enter moves it up onto `id`), or nil. One jj call.
+function Jj:nearest_bookmark(id)
+  local rev = ("heads(::(%s-) & bookmarks() ~ ::(%s))"):format(id, TRUNK)
+  local res = self:run({ "log", "--no-graph", "-n", "1", "-r", rev, "-T", 'local_bookmarks.map(|b| b.name()).join(" ") ++ "\\n"' })
+  if res.code ~= 0 then
+    return nil
+  end
+  local line = util.lines(res.stdout)[1]
+  local name = line and vim.split(line, " ", { trimempty = true })[1]
+  return name ~= "" and name or nil
+end
+
 function Jj:trunk()
   local T = ('if(self.contained_in("%s"), "1", "") ++ "\\x1f" ++ local_bookmarks.map(|b| b.name()).join(" ") ++ "\\n"'):format(TRUNK_FN)
   local res = self:run({ "log", "--no-graph", "-r", TRUNK, "-T", T })

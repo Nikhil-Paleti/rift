@@ -38,6 +38,22 @@ local function with_input(answer, fn)
   end
 end
 
+--- Answer vim.ui.input prompts with `answer`; returns the defaults they offered.
+local function input_defaults(answer, fn)
+  local real = vim.ui.input
+  local defaults = {}
+  vim.ui.input = function(opts, cb)
+    defaults[#defaults + 1] = opts.default or ""
+    cb(answer)
+  end
+  local ok, err = pcall(fn)
+  vim.ui.input = real
+  if not ok then
+    error(err, 2)
+  end
+  return defaults
+end
+
 --- Replace the plan buffer's commit lines and apply it.
 local function apply_plan(lines)
   local p = require("rift.plan").current
@@ -156,6 +172,30 @@ return {
       end)
       H.eq(H.sh(dir, "git rev-parse HEAD~1"), H.sh(dir, "git rev-parse topic"))
       H.eq("feature", H.sh(dir, "git branch --show-current"))
+    end,
+  },
+  {
+    "git: b on a commit above a branch offers that branch, and Enter moves it up",
+    function()
+      local dir = H.git_repo()
+      H.sh(dir, "git branch -q topic HEAD~1 && git checkout -q --detach && git commit -q --allow-empty -m f4")
+      local l = H.open_log(dir)
+      H.log_goto(l, "f4")
+      -- feature is nearer than topic.
+      local defaults
+      local asked = H.answer(true, function()
+        defaults = input_defaults("feature", function()
+          H.keys("b")
+        end)
+      end)
+      H.eq({ "feature" }, defaults)
+      H.eq(1, #asked, "moving an existing branch still asks")
+      H.eq(H.sh(dir, "git rev-parse HEAD"), H.sh(dir, "git rev-parse feature"))
+      -- Nothing below f1 is off trunk: the prompt starts empty.
+      H.log_goto(l, "f1")
+      H.eq({ "" }, input_defaults(nil, function()
+        H.keys("b")
+      end))
     end,
   },
   {
@@ -567,6 +607,38 @@ return {
         H.keys("r")
       end)
       H.eq("main-2", H.sh(dir, "jj log --no-graph -r 'description(exact:\"f1\\n\")-' -T description 2>/dev/null"))
+    end,
+  },
+  {
+    "jj: b on a change with no bookmark offers the nearest one below it, and Enter moves it up",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      H.sh(dir, "jj bookmark create early -r 'description(exact:\"f1\\n\")' 2>/dev/null")
+      local l = H.open_log(dir)
+      local at = H.sh(dir, "jj log --no-graph -r @ -T commit_id 2>/dev/null")
+      H.log_goto(l, l.rows[1].commit.subject)
+      H.eq(at, l:commit_at().id, "on @")
+      -- feature (on f3, right below @) wins over early (on f1).
+      H.eq({ "feature" }, input_defaults("feature", function()
+        H.keys("b")
+      end))
+      H.eq(H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null"), H.sh(dir, "jj log --no-graph -r feature -T change_id 2>/dev/null"))
+      -- A change with its own bookmark still offers that one.
+      H.log_goto(l, "f1")
+      H.eq({ "early" }, input_defaults(nil, function()
+        H.keys("b")
+      end))
+      -- Nothing off trunk below f1: the prompt starts empty.
+      H.sh(dir, "jj bookmark delete early 2>/dev/null")
+      l:refresh()
+      H.settle()
+      H.log_goto(l, "f1")
+      H.eq({ "" }, input_defaults(nil, function()
+        H.keys("b")
+      end))
     end,
   },
   {
