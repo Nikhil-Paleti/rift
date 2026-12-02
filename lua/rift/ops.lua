@@ -12,9 +12,6 @@ local util = require("rift.util")
 
 local M = {}
 
---- jj edits in progress, by repo root: { target, back, back_parent, op, short, subject }.
-M.edits = {}
-
 --- Ask a yes/no question. Tests replace this.
 function M.confirm(msg)
   return vim.fn.confirm(msg, "&Yes\n&No", 2) == 1
@@ -223,20 +220,16 @@ local function edit_file(a)
   return a.root .. "/.jj/rift-edit.json"
 end
 
+-- Read from disk every time (it's tiny), so a second Neovim on the same repo sees an
+-- edit started in the first one, and one finished there.
 local function edit_get(a)
-  local e = M.edits[a.root]
-  if e == nil then
-    local ok, data = pcall(function()
-      return vim.json.decode(table.concat(vim.fn.readfile(edit_file(a)), "\n"))
-    end)
-    e = ok and type(data) == "table" and data or false
-    M.edits[a.root] = e
-  end
-  return e or nil
+  local ok, data = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(edit_file(a)), "\n"))
+  end)
+  return ok and type(data) == "table" and data or nil
 end
 
 local function edit_set(a, e)
-  M.edits[a.root] = e or false
   if e then
     pcall(vim.fn.writefile, { vim.json.encode(e) }, edit_file(a))
   else
@@ -244,9 +237,38 @@ local function edit_set(a, e)
   end
 end
 
---- Whether a jj edit (e in the graph) is in progress here.
-function M.editing(a)
-  return a.kind == "jj" and edit_get(a) ~= nil
+-- Whether the edit `e` is still going: @ is the change being edited, or a change made on
+-- top of it since the edit started (c commits it and starts one; jj new by hand). Once
+-- @ is anywhere else (back where it started, jj edit X, the change abandoned), the edit
+-- is over: otherwise A would later restore an old operation, dropping all work since.
+-- nil when jj can't tell.
+local function edit_alive(a, e)
+  local at = jj_change(a, "@")
+  if not at or not e.target then
+    return nil
+  end
+  if at == e.target then
+    return true
+  end
+  local T = 'change_id ++ "\\n"'
+  local res = a:run({ "log", "--no-graph", "-r", ("@ & present(%s)::"):format(e.target), "-T", T })
+  if res.code ~= 0 then
+    return nil
+  elseif vim.trim(res.stdout) == "" then
+    return false
+  end
+  -- The changes after the edited one, up to @: none of them may predate the edit.
+  local ids = util.lines(a:run({ "log", "--no-graph", "-r", e.target .. "..@", "-T", T }).stdout)
+  if #ids == 0 or not e.op then
+    return #ids > 0
+  end
+  local old = a:run({ "--at-op", e.op, "log", "--no-graph", "-r", table.concat(vim.tbl_map(function(id)
+    return ("present(%s)"):format(id)
+  end, ids), " | "), "-T", T })
+  if old.code ~= 0 then
+    return false -- that operation is gone (jj op abandon): A couldn't restore it anyway
+  end
+  return vim.trim(old.stdout) == ""
 end
 
 local function jj_state(a)
@@ -254,12 +276,16 @@ local function jj_state(a)
   if not e then
     return nil
   end
-  -- Back where it started (by hand, outside rift): the edit is over.
-  if e.back and jj_change(a, "@") == e.back then
+  if edit_alive(a, e) == false then
     edit_set(a, nil)
     return nil
   end
   return { kind = "edit", target = { short = e.short, subject = e.subject }, back = e.back_short, editing = true, conflicts = 0 }
+end
+
+--- Whether a jj edit (e in the graph) is in progress here.
+function M.editing(a)
+  return a.kind == "jj" and jj_state(a) ~= nil
 end
 
 local function jj_edit(a, c)

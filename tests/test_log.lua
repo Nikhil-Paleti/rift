@@ -312,6 +312,48 @@ if vim.fn.executable("jj") == 1 then
       end,
     },
     {
+      "jj: leaving an edit by hand ends it, so A can't restore the old operation later",
+      function()
+        local dir = H.jj_repo()
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        H.keys("e")
+        H.settle()
+        H.contains(H.log_lines(l), "✎ editing")
+        -- jj edit f3 by hand: f3 sits on top of f1 but was there before the edit.
+        jj(dir, [[edit 'description(exact:"f3\n")']])
+        require("rift.ops").refresh_all()
+        H.settle()
+        H.not_contains(H.log_lines(l), "editing")
+        H.eq(0, vim.fn.filereadable(dir .. "/.jj/rift-edit.json"), "the edit record is gone")
+        H.write(dir, "src/app.lua", "work after the edit\n")
+        api.nvim_set_current_win(l.win)
+        H.keys("A")
+        H.settle()
+        H.eq("f3", jj(dir, "log --no-graph -r @ -T 'description.first_line()'"))
+        H.eq("work after the edit\n", H.read(dir, "src/app.lua"))
+      end,
+    },
+    {
+      "jj: a new change on top of the edited one keeps the edit, and C still goes back",
+      function()
+        local dir = H.jj_repo()
+        local start = jj(dir, "log --no-graph -r @ -T change_id")
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        H.keys("e")
+        H.settle()
+        jj(dir, "new")
+        require("rift.ops").refresh_all()
+        H.settle()
+        H.contains(H.log_lines(l), "✎ editing")
+        api.nvim_set_current_win(l.win)
+        H.keys("C")
+        H.settle()
+        H.eq(start, jj(dir, "log --no-graph -r @ -T change_id"), "back where it started")
+      end,
+    },
+    {
       "jj: n starts a new change on top, u undoes it",
       function()
         local dir = H.jj_repo()
