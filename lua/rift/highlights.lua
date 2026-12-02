@@ -9,6 +9,7 @@ local links = {
   RiftBrand = "Function",
   RiftDim = "Comment",
   RiftRev = "Statement",
+  RiftUnfetched = "Comment", -- a remote branch seen by name whose commits aren't here
   RiftArrow = "Comment",
   RiftHash = "Identifier",
   RiftPath = "Directory",

@@ -153,7 +153,9 @@ BRANCHES                                                    *rift-branches*
 upstream and ↑ahead ↓behind, newest first, then the remote branches they
 track and trunk. Other remote branches load only on "Show all remote" (or
 `W`), by name only, so a remote with tens of thousands of branches stays
-fast. The right pane shows the selected branch's latest commits and the
+fast. Branches the last names refresh (F then n) saw on the remote but whose
+commits aren't here yet are listed too, in a lighter color (RiftUnfetched);
+f fetches one. The right pane shows the selected branch's latest commits and the
 output log.
 
   <CR>  git: switch to it (asks to carry clashing changes over with a stash)
