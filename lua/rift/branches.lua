@@ -130,11 +130,17 @@ local function add_unfetched(saved_by_remote, all, shape)
     local list = all[rem] or {}
     all[rem] = list
     local have = {}
-    for _, r in ipairs(list) do
+    for i, r in ipairs(list) do
       have[r.branch] = true
+      if i % 5000 == 0 then
+        util.breathe()
+      end
     end
     local added = false
-    for _, e in ipairs(saved.names) do
+    for i, e in ipairs(saved.names) do
+      if i % 5000 == 0 then
+        util.breathe()
+      end
       if not have[e[1]] then
         local r = shape(rem, e[1])
         r.kind, r.remote, r.branch = "remote", rem, e[1]
@@ -280,24 +286,36 @@ local function remote_order(order)
 end
 
 --- Every remote bookmark, names only (no commit loaded; the id is looked up
---- when it's needed).
+--- when it's needed). There can be 70k of them: parsed with one pattern, and
+--- the editor gets a turn every few thousand so it doesn't freeze.
 local function jj_all_remotes(res, locals)
+  if res.code ~= 0 then
+    error(util.first_line(res.stderr))
+  end
   local by = {}
-  for _, rec in ipairs(jj_records(res)) do
-    local name, rem, tracked = unpack(vim.split(rec, SEP, { plain = true }))
-    if name and rem and rem ~= "" and rem ~= "git" then
-      by[rem] = by[rem] or {}
+  local n = 0
+  for name, rem, tracked in res.stdout:gmatch("\n*([^\31\30]*)\31([^\31\30]*)\31([^\31\30]*)\30") do
+    if name ~= "" and rem ~= "" and rem ~= "git" then
       local list = by[rem]
+      if not list then
+        list = {}
+        by[rem] = list
+      end
+      local full = name .. "@" .. rem
       list[#list + 1] = {
         kind = "remote",
         lazy = true,
-        name = name .. "@" .. rem,
-        full = name .. "@" .. rem,
+        name = full,
+        full = full,
         remote = rem,
         branch = name,
         tracked = tracked == "true",
         local_name = locals[name] and name or nil,
       }
+    end
+    n = n + 1
+    if n % 5000 == 0 then
+      util.breathe()
     end
   end
   return by
@@ -305,11 +323,21 @@ end
 
 local function load_jj(self)
   local a = self.adapter
-  -- Local bookmark names (and where @ is) first; then the full rows for
-  -- those names and trunk's, on every remote.
+  -- One round of jj calls, all at once (each has a fixed cost in a big repo): the
+  -- full rows of your bookmarks, of their tracked remotes and of trunk's on every
+  -- remote; where @ is; every remote name; the remotes.
+  local trunks = vim.tbl_map(function(n)
+    return "exact:" .. n
+  end, TRUNKS)
   local res = util.all({
     function()
-      return a:run({ "bookmark", "list", "-T", 'if(remote, "", name ++ "\\x1e")' })
+      return a:run({ "bookmark", "list", "-T", JJ_FULL })
+    end,
+    function()
+      return a:run({ "bookmark", "list", "--tracked", "-T", JJ_FULL })
+    end,
+    function()
+      return a:run(vim.list_extend({ "bookmark", "list", "--all-remotes", "-T", JJ_FULL }, trunks))
     end,
     function()
       return remote.jj_here(a)
@@ -317,28 +345,58 @@ local function load_jj(self)
     function()
       return self.all and a:run({ "bookmark", "list", "--all-remotes", "-T", JJ_NAMES }) or false
     end,
+    function()
+      return remote.remotes(a)
+    end,
   })
-  local names = {}
-  local seen = {}
-  for _, n in ipairs(jj_records(res[1] or { code = 1, stderr = "jj bookmark list failed" })) do
-    if not seen[n] then
-      seen[n] = true
-      names[#names + 1] = "exact:" .. n
+  local failed = { code = 1, stderr = "jj bookmark list failed" }
+  local recs, seen = {}, {}
+  local function add(list)
+    for _, rec in ipairs(jj_records(list or failed)) do
+      local name, rem = rec:match("^([^\31]*)\31([^\31]*)")
+      local k = (name or "") .. "@" .. (rem or "")
+      if name and not seen[k] then
+        seen[k] = true
+        recs[#recs + 1] = rec
+      end
     end
   end
-  for _, n in ipairs(TRUNKS) do
-    if not seen[n] then
-      names[#names + 1] = "exact:" .. n
+  add(res[1])
+  add(res[2])
+  add(res[3])
+  local local_names = {}
+  for _, rec in ipairs(recs) do
+    local name, rem = rec:match("^([^\31]*)\31([^\31]*)")
+    if rem == "" then
+      local_names[name] = true
+    end
+  end
+  -- A remote bookmark named like one of yours but not tracked: rare, so its full
+  -- row costs a second round only when there is one.
+  local names_res = res[5]
+  if names_res and names_res.code == 0 then
+    local extra, n = {}, 0
+    for name, rem, tracked in names_res.stdout:gmatch("\n*([^\31\30]*)\31([^\31\30]*)\31([^\31\30]*)\30") do
+      if local_names[name] and tracked ~= "true" and rem ~= "git" and not seen[name .. "@" .. rem] then
+        extra[#extra + 1] = "exact:" .. name
+      end
+      n = n + 1
+      if n % 5000 == 0 then
+        util.breathe()
+      end
+    end
+    if #extra > 0 then
+      add(a:run(vim.list_extend({ "bookmark", "list", "--all-remotes", "-T", JJ_FULL }, extra)))
     end
   end
   local here = {}
-  for _, n in ipairs(res[2] or {}) do
+  for _, n in ipairs(res[4] or {}) do
     here[n] = true
   end
+  local remotes = res[6] or {}
   local locals, by_remote, order = {}, {}, {}
   local by_name = {}
-  local list = a:run(vim.list_extend({ "bookmark", "list", "--all-remotes", "-T", JJ_FULL }, names))
-  for _, rec in ipairs(jj_records(list)) do
+  for _, rec in ipairs(recs) do
     local name, rem, tracked, present, conflict, id, short, date, subject, counts = unpack(vim.split(rec, SEP, { plain = true }))
     if name and name ~= "" and rem ~= "git" then
       local row = {
@@ -374,6 +432,11 @@ local function load_jj(self)
   end
   -- Attach each local bookmark's tracked remote (origin first).
   remote_order(order)
+  for _, rem in ipairs(order) do
+    table.sort(by_remote[rem], function(x, y)
+      return x.branch < y.branch
+    end)
+  end
   local shown = {}
   for _, rem in ipairs(order) do
     for _, r in ipairs(by_remote[rem]) do
@@ -398,9 +461,9 @@ local function load_jj(self)
     return x.name < y.name
   end)
   local all
-  local saved = saved_names.read(a, self.all and remote.remotes(a) or order)
+  local saved = saved_names.read(a, self.all and remotes or order)
   if self.all then
-    all = jj_all_remotes(res[3] or { code = 1, stderr = "jj bookmark list failed" }, by_name)
+    all = jj_all_remotes(res[5] or failed, by_name)
     add_unfetched(saved, all, function(rem, branch)
       return { full = branch .. "@" .. rem, name = branch .. "@" .. rem, local_name = by_name[branch] and branch or nil }
     end)
@@ -416,12 +479,7 @@ local function load_jj(self)
   for _, rem in ipairs(order) do
     groups[#groups + 1] = { name = rem, refs = by_remote[rem] }
   end
-  -- jj prints remotes only with the git config, so ask git (colocated) cheaply.
-  local has = #order > 0
-  if not has then
-    local g = util.system({ "git", "-C", a.root, "remote" })
-    has = g.code == 0 and vim.trim(g.stdout) ~= ""
-  end
+  local has = #order > 0 or #remotes > 0
   self.data = { locals = locals, remotes = groups, tags = {}, all = all, shown = shown, has_remotes = has, saved = saved }
 end
 
@@ -613,8 +671,8 @@ function Branches:widen()
     -- jj: ask the remote for every bookmark name right now (no commits), and list them.
     local a = self.adapter
     return util.spawn(function()
+      -- This refreshes every rift view, this one included.
       remote.refresh_names(a)
-      self:refresh()
     end)
   end
   self.all = not self.all

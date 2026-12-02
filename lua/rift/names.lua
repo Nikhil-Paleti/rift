@@ -23,7 +23,11 @@ function M.git_dir(a)
     return dirs[a.root]
   end
   local dir
-  if a.kind == "jj" then
+  local colocated = a.root .. "/.git"
+  local st = vim.uv.fs_stat(colocated)
+  if a.kind == "jj" and st and st.type == "directory" then
+    dir = colocated -- colocated: no need to ask jj (each call costs in a big repo)
+  elseif a.kind == "jj" then
     local res = a:run({ "git", "root" })
     dir = res.code == 0 and vim.trim(res.stdout) or nil
   else
