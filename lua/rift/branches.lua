@@ -150,7 +150,7 @@ local function add_unfetched(saved_by_remote, all, shape)
       end
     end
     if added then
-      table.sort(list, function(x, y)
+      util.sort(list, function(x, y)
         return x.branch < y.branch
       end)
     end
@@ -321,6 +321,14 @@ local function jj_all_remotes(res, locals)
   return by
 end
 
+--- "On origin" order: fetched bookmarks first, then by name.
+local function their_order(x, y)
+  if (not x.unfetched) ~= (not y.unfetched) then
+    return not x.unfetched
+  end
+  return x.name < y.name
+end
+
 local function load_jj(self)
   local a = self.adapter
   -- One round of jj calls, all at once (each has a fixed cost in a big repo): the
@@ -476,11 +484,30 @@ local function load_jj(self)
     remote_order(order)
   end
   local groups = {}
+  -- Per remote, the rows with no bookmark of yours ("On origin"), in the order that
+  -- section shows them. Sorted here, a few thousand at a time, so no redraw has to
+  -- sort tens of thousands of names; a search only filters this list.
+  local theirs = {}
   for _, rem in ipairs(order) do
     groups[#groups + 1] = { name = rem, refs = by_remote[rem] }
+    local list = {}
+    for _, r in ipairs(by_remote[rem]) do
+      if not r.tracked and not r.local_name then
+        list[#list + 1] = r
+      end
+    end
+    for i, r in ipairs(all and all[rem] or {}) do
+      if not shown[r.full] and not r.tracked and not r.local_name then
+        list[#list + 1] = r
+      end
+      if i % 5000 == 0 then
+        util.breathe()
+      end
+    end
+    theirs[rem] = util.sort(list, their_order)
   end
   local has = #order > 0 or #remotes > 0
-  self.data = { locals = locals, remotes = groups, tags = {}, all = all, shown = shown, has_remotes = has, saved = saved }
+  self.data = { locals = locals, remotes = groups, tags = {}, all = all, shown = shown, has_remotes = has, saved = saved, theirs = theirs }
 end
 
 function Branches:load()
@@ -884,7 +911,13 @@ function Branches:render_list(b)
   local locals = filter(d.locals, match)
   local found = #locals
   local groups = {}
-  for _, g in ipairs(d.remotes) do
+  for _, g in ipairs(a.kind == "jj" and d.theirs and d.remotes or {}) do
+    -- jj: each remote's "On <remote>" rows, sorted when they loaded.
+    local theirs = filter(d.theirs[g.name] or {}, match)
+    found = found + #theirs
+    groups[#groups + 1] = { name = g.name, list = theirs, theirs = theirs }
+  end
+  for _, g in ipairs(a.kind == "jj" and d.theirs and {} or d.remotes) do
     local list = filter(g.refs, match)
     local extra = d.all and d.all[g.name]
     if extra then
@@ -911,15 +944,25 @@ function Branches:render_list(b)
   if a.kind == "jj" then
     -- Column widths for the rows: the longest name and sync text shown.
     self.name_w, self.sync_w = 0, 0
+    -- Tens of thousands of remote names: a name no longer in bytes than the widest
+    -- so far can't be wider, so only the others are measured.
     local function measure(list)
       for _, r in ipairs(list) do
-        self.name_w = math.min(36, math.max(self.name_w, vim.fn.strdisplaywidth(r.name)))
-        self.sync_w = math.max(self.sync_w, width_of(jj_sync(r)))
+        if #r.name > self.name_w and self.name_w < 36 then
+          self.name_w = math.min(36, math.max(self.name_w, vim.fn.strdisplaywidth(r.name)))
+        end
+        if r.kind == "remote" then
+          if r.behind_origin and self.sync_w < 1 then
+            self.sync_w = 1 -- a remote row's sync is "↓" or nothing
+          end
+        else
+          self.sync_w = math.max(self.sync_w, width_of(jj_sync(r)))
+        end
       end
     end
     measure(locals)
     for _, g in ipairs(groups) do
-      measure(vim.tbl_filter(function(r)
+      measure(g.theirs or vim.tbl_filter(function(r)
         return not r.tracked and not r.local_name
       end, g.list))
     end
@@ -938,15 +981,13 @@ function Branches:render_list(b)
     -- The rest of origin's bookmarks, the ones with no bookmark of yours, get their own
     -- section: fetched ones first, then the names W last saw (lighter).
     for _, g in ipairs(groups) do
-      local theirs = vim.tbl_filter(function(r)
-        return not r.tracked and not r.local_name
-      end, g.list)
-      table.sort(theirs, function(x, y)
-        if (not x.unfetched) ~= (not y.unfetched) then
-          return not x.unfetched
-        end
-        return x.name < y.name
-      end)
+      local theirs = g.theirs
+      if not theirs then
+        theirs = vim.tbl_filter(function(r)
+          return not r.tracked and not r.local_name
+        end, g.list)
+        table.sort(theirs, their_order)
+      end
       if #theirs > 0 then
         if any then
           b:blank()

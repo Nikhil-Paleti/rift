@@ -76,10 +76,64 @@ function M.breathe()
   if not co or not in_coroutine() then
     return
   end
-  vim.schedule(function()
+  -- A timer, not vim.schedule: a callback scheduled from a scheduled callback runs
+  -- in the same batch, before Neovim looks at keys or redraws.
+  vim.defer_fn(function()
     resume(co)
-  end)
+  end, 0)
   coroutine.yield()
+end
+
+--- Sort `list` in place, stable, by `less`. Inside a coroutine the editor gets a
+--- turn every few thousand steps, so tens of thousands of rows don't freeze it.
+function M.sort(list, less)
+  local n = #list
+  if n < 2 then
+    return list
+  end
+  local src, dst = list, {}
+  local steps = 0
+  local width = 1
+  while width < n do
+    local i = 1
+    while i <= n do
+      local mid = math.min(i + width, n + 1)
+      local hi = math.min(i + 2 * width, n + 1)
+      local a, b, k = i, mid, i
+      while a < mid and b < hi do
+        if less(src[b], src[a]) then
+          dst[k] = src[b]
+          b = b + 1
+        else
+          dst[k] = src[a]
+          a = a + 1
+        end
+        k = k + 1
+      end
+      while a < mid do
+        dst[k] = src[a]
+        a, k = a + 1, k + 1
+      end
+      while b < hi do
+        dst[k] = src[b]
+        b, k = b + 1, k + 1
+      end
+      steps = steps + (hi - i)
+      if steps >= 20000 then
+        steps = 0
+        M.breathe()
+      end
+      i = hi
+    end
+    src, dst = dst, src
+    width = width * 2
+  end
+  if src ~= list then
+    for i = 1, n do
+      list[i] = src[i]
+    end
+  end
+  return list
 end
 
 --- Run several functions concurrently (each in its own coroutine) and wait
