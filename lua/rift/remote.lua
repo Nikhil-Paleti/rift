@@ -2,12 +2,15 @@
 -- through rift.output, so its result lands in the output log.
 --
 --   git  push to the upstream, force with lease (after a y/n), push to a new
---        remote branch, fetch all remotes or one branch, pull rebasing or
---        fast-forward only
+--        remote branch, fetch, pull rebasing or fast-forward only
 --   jj   jj git push for a bookmark (tracking it first when it's new on the
 --        remote), every tracked bookmark, or this change with a generated
---        bookmark; jj git fetch, of everything or one bookmark. jj has no
---        pull: fetch, then rebase in the log.
+--        bookmark; jj git fetch. jj has no pull: fetch, then rebase in the log.
+--
+-- F fetches trunk and the branches you track, not the whole remote: a
+-- monorepo's remote can have tens of thousands of branches, and fetching all
+-- of them takes minutes. "Fetch everything" is a row under it, and f in the
+-- branches view fetches any other single branch.
 local util = require("rift.util")
 local output = require("rift.output")
 local ops = require("rift.ops")
@@ -133,7 +136,8 @@ local function git_menu(a, name, with_push)
       end
     end
     local rows = {
-      { "F", "fetch all remotes", function() util.spawn(run, a, "fetch --all", { "fetch", "--all", "--prune" }, "fetch") end },
+      { "F", "fetch trunk and the branches you track", function() util.spawn(M.fetch, a) end },
+      { "a", "fetch everything from every remote", function() util.spawn(M.fetch_all, a) end, "· slow on a big remote" },
     }
     if current then
       local note = not current.upstream and "· " .. current.name .. " has no upstream" or nil
@@ -257,7 +261,8 @@ local function jj_menu(a, name, with_push)
     sections[#sections + 1] = {
       "Fetch",
       rows = {
-        { "F", "fetch all remotes", function() util.spawn(run, a, "fetch --all-remotes", { "git", "fetch", "--all-remotes" }, "fetch") end, "· then rebase in the log (r)" },
+        { "F", "fetch trunk and the bookmarks you track", function() util.spawn(M.fetch, a) end, "· then rebase in the log (r)" },
+        { "a", "fetch everything from every remote", function() util.spawn(M.fetch_all, a) end, "· slow on a big remote" },
       },
     }
     vim.schedule(function()
@@ -291,8 +296,181 @@ function M.fetch_branch(a, rem, branch)
   return run(a, ("fetch %s/%s"):format(rem, branch), { "fetch", "--no-tags", rem, spec }, "fetch")
 end
 
---- Fetch every remote now (no menu).
+-- What F fetches --------------------------------------------------------------------------
+
+local TRUNKS = { "main", "master", "trunk" } -- what jj's trunk() looks for
+
+--- Remote -> branch names, in the order they were added, each once.
+local function plan_add(plan, rem, branch, extra)
+  local p = plan.by[rem]
+  if not p then
+    p = { names = {}, seen = {} }
+    plan.by[rem] = p
+    plan.order[#plan.order + 1] = rem
+  end
+  if not p.seen[branch] then
+    p.seen[branch] = true
+    p.names[#p.names + 1] = vim.tbl_extend("force", { branch = branch }, extra or {})
+  end
+end
+
+--- git: each branch's upstream, and origin's trunk (what origin/HEAD points
+--- at, else main and master). Each entry knows where it lands locally.
+local function git_plan(a)
+  local remotes = M.remotes(a)
+  local known = {}
+  for _, r in ipairs(remotes) do
+    known[r] = true
+  end
+  local plan = { by = {}, order = {}, remotes = remotes }
+  local fmt = table.concat({ "%(upstream:remotename)", "%(upstream:remoteref)", "%(upstream)" }, "%1f")
+  local res = a:run({ "for-each-ref", "--format=" .. fmt, "refs/heads" })
+  for _, l in ipairs(util.lines(res.stdout)) do
+    local rem, rref, up = unpack(vim.split(l, SEP, { plain = true }))
+    local branch = (rref or ""):match("^refs/heads/(.+)$")
+    if known[rem] and branch and up and up ~= "" then
+      plan_add(plan, rem, branch, { dst = up })
+    end
+  end
+  local origin = known.origin and "origin" or remotes[1]
+  if origin then
+    local head = a:run({ "symbolic-ref", "--quiet", "refs/remotes/" .. origin .. "/HEAD" })
+    local branch = head.code == 0 and vim.trim(head.stdout):match("^refs/remotes/" .. vim.pesc(origin) .. "/(.+)$")
+    local trunks = branch and { branch } or {}
+    if not branch then
+      for _, n in ipairs({ "main", "master" }) do
+        if a:resolve(("refs/remotes/%s/%s"):format(origin, n)) then
+          trunks[#trunks + 1] = n
+        end
+      end
+      if #trunks == 0 then
+        trunks = { "main", "master" } -- never fetched yet: the one that's missing is dropped
+      end
+    end
+    for _, n in ipairs(trunks) do
+      plan_add(plan, origin, n, { dst = ("refs/remotes/%s/%s"):format(origin, n) })
+    end
+  end
+  return plan
+end
+
+--- jj: every tracked remote bookmark, and trunk()'s (else main, master or
+--- trunk where the remote has one).
+local function jj_plan(a)
+  local remotes = M.remotes(a)
+  local known = {}
+  for _, r in ipairs(remotes) do
+    known[r] = true
+  end
+  local plan = { by = {}, order = {}, remotes = remotes }
+  local function each(res, fn)
+    for rec in (res.stdout or ""):gmatch("([^\30]+)") do
+      local name, rem = unpack(vim.split((rec:gsub("^\n+", "")), SEP, { plain = true }))
+      if name and name ~= "" and known[rem] then
+        fn(name, rem)
+      end
+    end
+  end
+  local tracked = a:run({ "bookmark", "list", "--tracked", "-T", 'if(remote, name ++ "\\x1f" ++ remote ++ "\\x1e", "")' })
+  each(tracked, function(name, rem)
+    plan_add(plan, rem, name)
+  end)
+  -- trunk()'s commit can carry other bookmarks too (a branch cut from it and
+  -- not moved yet): take main, master or trunk there, else all of them.
+  local is_trunk = {}
+  for _, n in ipairs(TRUNKS) do
+    is_trunk[n] = true
+  end
+  local on_trunk, named = {}, {}
+  local trunk = a:run({ "log", "--no-graph", "-r", "trunk()", "-T", 'remote_bookmarks.map(|b| b.name() ++ "\\x1f" ++ b.remote() ++ "\\x1e").join("")' })
+  each(trunk, function(name, rem)
+    on_trunk[#on_trunk + 1] = { name, rem }
+    if is_trunk[name] then
+      named[#named + 1] = { name, rem }
+    end
+  end)
+  for _, b in ipairs(#named > 0 and named or on_trunk) do
+    plan_add(plan, b[2], b[1])
+  end
+  local any = #on_trunk > 0
+  if not any and remotes[1] then
+    local names = {}
+    for _, n in ipairs(TRUNKS) do
+      names[#names + 1] = "exact:" .. n
+    end
+    local origin = known.origin and "origin" or remotes[1]
+    local res = a:run(vim.list_extend({ "bookmark", "list", "--remote", "exact:" .. origin, "-T", 'if(remote, name ++ "\\x1f" ++ remote ++ "\\x1e", "")' }, names))
+    each(res, function(name, rem)
+      plan_add(plan, rem, name)
+    end)
+  end
+  return plan
+end
+
+local function count(n, what)
+  return n .. " " .. what .. (n == 1 and "" or (what:sub(-1) == "h" and "es" or "s"))
+end
+
+--- git fetch of explicit refspecs. git stops at the first one the remote
+--- doesn't have, so a branch deleted there is dropped (and its remote-tracking
+--- ref deleted, as --prune would) and the rest are fetched again.
+local function git_fetch_names(a, rem, names)
+  local function args()
+    local out = { "fetch", "--no-tags", rem }
+    for _, n in ipairs(names) do
+      out[#out + 1] = ("+refs/heads/%s:%s"):format(n.branch, n.dst)
+    end
+    return out
+  end
+  local label = ("fetch %s: %s"):format(rem, count(#names, "branch"))
+  output.run(a, label, args(), {
+    kind = "fetch",
+    retry = function(res, notes)
+      local missing = (res.stderr or ""):match("couldn't find remote ref refs/heads/(%S+)")
+      if not missing then
+        return nil
+      end
+      for i, n in ipairs(names) do
+        if n.branch == missing then
+          table.remove(names, i)
+          if a:resolve(n.dst) then
+            a:run({ "update-ref", "-d", n.dst })
+            notes[#notes + 1] = (" - [deleted]  (none) -> %s"):format((n.dst:gsub("^refs/remotes/", "")))
+          end
+          return #names > 0 and args() or false
+        end
+      end
+    end,
+  })
+end
+
+--- Fetch trunk and the branches (bookmarks) you track: a few refs, however
+--- many branches the remote has.
 function M.fetch(a)
+  local plan = a.kind == "jj" and jj_plan(a) or git_plan(a)
+  if #plan.remotes == 0 then
+    return util.warn("no remote to fetch from")
+  end
+  if #plan.order == 0 then
+    return util.notify("nothing tracked to fetch: F then a fetches everything")
+  end
+  for _, rem in ipairs(plan.order) do
+    local names = plan.by[rem].names
+    if a.kind == "jj" then
+      local args = { "git", "fetch", "--remote", "exact:" .. rem }
+      for _, n in ipairs(names) do
+        vim.list_extend(args, { "-b", "exact:" .. n.branch })
+      end
+      output.run(a, ("fetch %s: %s"):format(rem, count(#names, "bookmark")), args, { kind = "fetch" })
+    else
+      git_fetch_names(a, rem, names)
+    end
+  end
+  after()
+end
+
+--- Fetch every branch and tag from every remote: slow on a big remote.
+function M.fetch_all(a)
   if a.kind == "jj" then
     return run(a, "fetch --all-remotes", { "git", "fetch", "--all-remotes" }, "fetch")
   end

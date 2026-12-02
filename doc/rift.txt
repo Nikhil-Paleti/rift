@@ -168,7 +168,9 @@ output log.
         branch · jj: jj git push, tracking a new bookmark first
   f     fetch just this branch, nothing else; on a local branch, the remote
         branch it tracks
-  F     fetch all remotes; git also pulls (rebase or fast-forward only)
+  F     fetch menu: F fetches trunk and the branches you track (a few
+        refs, however big the remote), a fetches everything; git also
+        pulls (rebase or fast-forward only)
   d     diff your work against it
   O     the output pane; <CR> there shows a command's full output
   W     show all remote branches, by name only; again for just yours

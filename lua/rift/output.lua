@@ -150,8 +150,12 @@ end
 ---@param a table adapter
 ---@param label string what the log line says, e.g. "push origin feature"
 ---@param args string[] arguments to git / jj
----@param opts? { kind?: string, snapshot?: boolean, quiet?: boolean }
+---@param opts? { kind?: string, snapshot?: boolean, quiet?: boolean, retry?: fun(res: table, notes: string[]): string[]|false|nil }
 ---@return table res { code, stdout, stderr }, table entry
+---
+--- opts.retry is asked after a failed run: new args run again (still one log
+--- line), false ends it as a success, nil leaves the failure. Lines it adds to
+--- `notes` go in front of the output.
 function M.run(a, label, args, opts)
   opts = opts or {}
   local root = a.root
@@ -164,8 +168,27 @@ function M.run(a, label, args, opts)
   end
   tick()
   emit(root, "change")
-  local cmd = a.kind == "jj" and a:cmd(args, opts.snapshot ~= false) or a:cmd(args)
-  local res = util.system(cmd, { cwd = root, env = { GIT_TERMINAL_PROMPT = "0", GIT_EDITOR = "true" } })
+  local function exec(argv)
+    entry.cmd = a.kind .. " " .. table.concat(argv, " ")
+    local cmd = a.kind == "jj" and a:cmd(argv, opts.snapshot ~= false) or a:cmd(argv)
+    return util.system(cmd, { cwd = root, env = { GIT_TERMINAL_PROMPT = "0", GIT_EDITOR = "true" } })
+  end
+  local res = exec(args)
+  local notes = {}
+  while opts.retry and res.code ~= 0 do
+    local again = opts.retry(res, notes)
+    if again == false then
+      res = { code = 0, stdout = "", stderr = "" }
+    elseif again then
+      res = exec(again)
+    end
+    if not again then
+      break
+    end
+  end
+  if #notes > 0 then
+    res.stderr = table.concat(notes, "\n") .. "\n" .. (res.stderr or "")
+  end
   entry.running = false
   entry.ok = res.code == 0
   entry.note = M.summarize(opts.kind, res)

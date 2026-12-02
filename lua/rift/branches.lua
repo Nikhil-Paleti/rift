@@ -703,9 +703,9 @@ end
 
 function Branches:winbar_keys()
   if self.adapter.kind == "jj" then
-    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch all" }, { "/", "search" }, { "?", "keys" } }
+    return { { "⏎", "new on it" }, { "n", "new" }, { "t", "track" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
   end
-  return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch all" }, { "/", "search" }, { "?", "keys" } }
+  return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
 end
 
 -- The right pane: the selected branch's latest commits, then the output log.
