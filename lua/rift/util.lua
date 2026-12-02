@@ -195,6 +195,17 @@ function M.warn(msg)
   M.notify(msg, vim.log.levels.WARN)
 end
 
+--- A key description that differs by repo: `git` in git repos, `jj` in jj repos. nil hides
+--- the key from the ? popup in that repo (it does nothing there).
+function M.by_kind(git, jj)
+  return function(a)
+    if a and a.kind == "jj" then
+      return jj
+    end
+    return git
+  end
+end
+
 --- What view 4 holds for this repo: "stash" (git) or "op log" (jj).
 function M.shelf_name(a)
   return a and a.kind == "jj" and "op log" or "stash"

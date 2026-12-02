@@ -1150,9 +1150,9 @@ function Branches:copy()
 end
 
 Branches.actions = {
-  checkout = { "checkout (git) · new change on it (jj) · fold a section", function(s) s:checkout() end },
-  edit = { "edit it: jj edit (git: checkout)", function(s) s:edit() end },
-  new = { "new branch from this one (git) · new bookmark at @ (jj)", function(s) s:new_branch() end },
+  checkout = { util.by_kind("checkout · fold a section", "new change on it · fold a section"), function(s) s:checkout() end },
+  edit = { util.by_kind("checkout", "edit it: jj edit"), function(s) s:edit() end },
+  new = { util.by_kind("new branch from this one", "new bookmark at @"), function(s) s:new_branch() end },
   rename = { "rename", function(s) s:rename() end },
   delete = { "delete (asks first)", function(s) s:delete() end },
   track = { "track a remote branch · stop tracking", function(s) s:track() end },
@@ -1160,7 +1160,7 @@ Branches.actions = {
   fetch = { "fetch and pull menu", function(s) remote.fetch_menu(s.adapter) end },
   diff = { "diff your work against this branch", function(s) s:diff() end },
   copy = { "copy the name", function(s) s:copy() end },
-  undo = { "undo the last operation (jj) · branch reflog (git)", function(s) ops.undo(s.adapter) end },
+  undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last operation (op log)"), function(s) ops.undo(s.adapter) end },
   widen = { "show all remote branches (names only) · again: just yours", function(s) s:widen() end },
   search = { "search branches (all remote ones too once shown)", function(s) s:search() end },
   clear = { "clear the search", function(s) s:clear_search() end },

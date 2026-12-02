@@ -38,22 +38,28 @@ function M.lines(spec)
   local describe = spec.describe or actions.describe
   local lines, marks = {}, {}
   local key_w = 16
-  for gi, g in ipairs(groups) do
-    if gi > 1 then
-      lines[#lines + 1] = ""
-    end
-    lines[#lines + 1] = " " .. g[1]
-    marks[#marks + 1] = { #lines - 1, 1, #lines[#lines], "RiftHelpSection" }
+  for _, g in ipairs(groups) do
+    local rows = {}
     for _, action in ipairs(g[2]) do
       local keys = keys_for(action, scopes)
-      if #keys > 0 then
-        local k = table.concat(keys, " ")
-        local desc = describe(action)
-        if type(desc) == "function" then
-          desc = desc(spec.adapter)
-        end
-        local line = "   " .. k .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(k))) .. desc
-        lines[#lines + 1] = line
+      local desc = describe(action)
+      if type(desc) == "function" then
+        desc = desc(spec.adapter)
+      end
+      -- No description: the key does nothing in this repo, so it isn't listed.
+      if #keys > 0 and desc then
+        rows[#rows + 1] = { table.concat(keys, " "), desc }
+      end
+    end
+    if #rows > 0 then
+      if #lines > 0 then
+        lines[#lines + 1] = ""
+      end
+      lines[#lines + 1] = " " .. g[1]
+      marks[#marks + 1] = { #lines - 1, 1, #lines[#lines], "RiftHelpSection" }
+      for _, r in ipairs(rows) do
+        local k = r[1]
+        lines[#lines + 1] = "   " .. k .. string.rep(" ", math.max(1, key_w - vim.fn.strdisplaywidth(k))) .. r[2]
         marks[#marks + 1] = { #lines - 1, 3, 3 + #k, "RiftHelpKey" }
       end
     end
@@ -66,7 +72,9 @@ function M.lines(spec)
   return lines, marks
 end
 
-function M.open(_, spec)
+function M.open(v, spec)
+  spec = spec or {}
+  spec.adapter = spec.adapter or (v and v.adapter)
   local lines, marks = M.lines(spec)
   local width = 0
   for _, l in ipairs(lines) do
