@@ -664,10 +664,19 @@ local cases = {
       H.eq(H.sh(bare, "git rev-parse feature"), at("feature"))
       H.eq(main_before, at("main"), "main isn't fetched")
       H.eq("fetch feature@origin", entries(dir)[#entries(dir)].label)
+      -- A bookmark that isn't on the remote keeps its row, saying why.
+      jj(dir, "new feature")
+      jj(dir, "bookmark create spike -r @")
+      H.contains(menu("F"), "b    fetch only spike  · not on origin yet")
+      local n = #entries(dir)
+      H.keys("b")
+      H.settle()
+      H.eq(n, #entries(dir), "nothing was fetched")
+      H.contains(H.notes, "spike isn't on origin yet, so there's nothing to fetch: P pushes it")
     end,
   },
   {
-    "jj: F then n lists remote bookmark names without fetching and drops deleted ones",
+    "jj: W lists remote bookmark names without fetching and drops deleted ones",
     function()
       local dir = H.jj_repo()
       local bare = H.bare_remote(dir, true)
@@ -676,9 +685,9 @@ local cases = {
       local other = H.tmpdir("other")
       H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b c && git commit -q --allow-empty -m on-c && git push -q origin c && git push -q origin --delete b")
       H.screen(dir)
-      local lines = menu("F")
-      H.contains(lines, "n    refresh remote bookmark names  · no commits; drops deleted ones")
-      H.keys("n")
+      H.not_contains(menu("F"), "refresh remote bookmark names") -- W does that now
+      H.keys("q")
+      H.keys("W")
       H.settle()
       local list = entries(dir)
       local ls
@@ -737,7 +746,6 @@ local cases = {
       local other = H.tmpdir("other")
       H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m theirs && git push -q origin feature")
       local s = H.screen(dir)
-      menu("F", "n")
       H.keys("W")
       H.settle()
       H.contains(H.screen_lines(s), "⇡ feature@origin  not tracked ↓")
