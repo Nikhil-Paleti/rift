@@ -341,6 +341,47 @@ if vim.fn.executable("jj") == 1 then
       end,
     },
     {
+      "jj: p picks a bookmark's commit in right after the commit under the cursor",
+      function()
+        local dir = H.jj_repo()
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        local real = vim.ui.input
+        vim.ui.input = function(_, cb)
+          cb("main")
+        end
+        H.keys("p")
+        vim.ui.input = real
+        H.settle()
+        -- f1 -> the copy of main-2 -> f2 -> f3
+        H.eq("main-2", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")-' -T 'description.first_line()']]))
+        H.eq("f1", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")--' -T 'description.first_line()']]))
+      end,
+    },
+    {
+      "jj: p on a full hash you don't have fetches it from the remote, then picks it in",
+      function()
+        local dir = H.jj_repo()
+        local bare = H.bare_remote(dir, true)
+        H.sh(dir, "git push -q origin main")
+        local other = H.tmpdir("other")
+        H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q -b theirs && echo fix > fix.txt && git add fix.txt && git commit -q -m their-fix && git push -q origin theirs")
+        local hash = H.sh(other .. "/c", "git rev-parse HEAD")
+        H.ok(not H.sh(dir, "jj log --no-graph -r " .. hash .. " -T commit_id 2>&1 || true"):match("^" .. hash), "not here yet")
+        local l = H.open_log(dir)
+        H.log_goto(l, "f1")
+        local real = vim.ui.input
+        vim.ui.input = function(_, cb)
+          cb(hash)
+        end
+        H.keys("p")
+        vim.ui.input = real
+        H.settle()
+        H.eq("their-fix", jj(dir, [[log --no-graph -r 'description(exact:"f2\n")-' -T 'description.first_line()']]))
+        H.eq("", H.sh(dir, "git tag -l 'rift-pick-*'"), "the temporary tag is gone")
+      end,
+    },
+    {
       "jj: enter on @ opens the working copy diff",
       function()
         local l = H.open_log(H.jj_repo())

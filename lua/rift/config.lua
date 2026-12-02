@@ -156,6 +156,7 @@ M.defaults = {
       ["b"] = "bookmark",
       ["n"] = "new",
       ["N"] = "insert", -- jj: jj new --insert-after
+      ["p"] = "pick_into", -- jj: jj duplicate <hash / bookmark> --insert-after this one
       ["C"] = "finish",
       ["A"] = "abort",
       ["u"] = "undo",

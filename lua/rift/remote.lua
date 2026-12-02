@@ -504,6 +504,36 @@ function M.refresh_names(a)
   return require("rift.names").refresh(a, M.remotes(a))
 end
 
+--- Fetch one commit by its full hash (GitHub serves any commit it has) from the first
+--- remote that has it, into a temporary tag so jj can see it. Returns the tag (drop it
+--- with drop_tag), or nil and why not.
+function M.fetch_commit(a, hash)
+  if not vim.uv.fs_stat(a.root .. "/.git") then
+    return nil, "fetching a single commit needs a colocated jj repo (jj git init --colocate)"
+  end
+  local tag = "rift-pick-" .. hash:sub(1, 12)
+  local last
+  for _, rem in ipairs(M.remotes(a)) do
+    util.notify(("fetching %s from %s…"):format(hash:sub(1, 8), rem))
+    local res = util.system({ "git", "fetch", "--quiet", "--no-tags", rem, ("%s:refs/tags/%s"):format(hash, tag) }, { cwd = a.root })
+    if res.code == 0 then
+      if a.kind == "jj" then
+        a:run({ "git", "import" }, true)
+      end
+      return tag
+    end
+    last = util.first_line(res.stderr)
+  end
+  return nil, last and ("couldn't fetch " .. hash:sub(1, 8) .. ": " .. last) or "no remote to fetch from"
+end
+
+function M.drop_tag(a, tag)
+  util.system({ "git", "tag", "-d", tag }, { cwd = a.root })
+  if a.kind == "jj" then
+    a:run({ "git", "import" }, true)
+  end
+end
+
 M._git_push = git_push
 M._after = after
 

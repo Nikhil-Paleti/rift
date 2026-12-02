@@ -52,6 +52,7 @@ M.actions = {
   squash = { "squash into its parent, keeping the parent's message", function(l) l:with(function(c) require("rift.rewrite").squash(l.adapter, c) end) end },
   drop = { util.by_kind("drop this commit", "abandon this commit"), function(l) l:with(function(c) require("rift.rewrite").drop(l.adapter, c) end) end },
   rebase = { "rebase this and what's above it onto…", function(l) l:with(function(c) require("rift.rewrite").rebase(l.adapter, c) end) end },
+  pick_into = { util.by_kind("cherry-pick a commit onto HEAD: its hash or a branch (p on HEAD)", "pick a commit in right after this one: a hash (fetched if missing), bookmark or revset"), function(l) l:with(function(c) require("rift.rewrite").pick_into(l.adapter, c) end) end },
   cherry_pick = { util.by_kind("cherry-pick it onto HEAD (or the selected commits)", "cherry-pick it under @ (or the selected changes)"), function(l) l:with(function(c) require("rift.rewrite").cherry_pick(l.adapter, c) end) end },
   bookmark = { util.by_kind("new branch here", "set a bookmark here"), function(l) l:with(function(c) require("rift.rewrite").bookmark(l.adapter, c) end) end },
   split = { util.by_kind(nil, "split this change: edit it, then S in status"), function(l) l:with(function(c) require("rift.rewrite").split(l.adapter, c) end) end },
@@ -84,7 +85,7 @@ local VISUAL = {
 
 local HELP_GROUPS = {
   { "Commits", { "open", "edit", "new", "insert", "menu", "copy", "next", "prev" } },
-  { "Rewriting", { "describe", "squash", "drop", "rebase", "cherry_pick", "split", "plan", "bookmark" } },
+  { "Rewriting", { "describe", "squash", "drop", "rebase", "cherry_pick", "pick_into", "split", "plan", "bookmark" } },
   { "Editing", { "finish", "abort", "resolve", "undo" } },
   { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "close", "help" } },
 }
@@ -181,7 +182,7 @@ function Log:hint_keys()
   if jj then
     vim.list_extend(list, { { "n", "new on it" }, { "N", "insert after" } })
   end
-  vim.list_extend(list, { { "d", "describe" }, { "s", "squash" }, { "r", "rebase" }, { "c", "cherry-pick" }, { "b", jj and "bookmark" or "branch" }, { ".", "more" }, { "W", info.all and "this branch" or "all history" } })
+  vim.list_extend(list, { { "d", "describe" }, { "s", "squash" }, { "r", "rebase" }, { "c", "cherry-pick" }, { "p", "pick in" }, { "b", jj and "bookmark" or "branch" }, { ".", "more" }, { "W", info.all and "this branch" or "all history" } })
   return list
 end
 
@@ -934,6 +935,11 @@ function Log:menu()
   if not c.wc and not c.head then
     add("c", a.kind == "jj" and "cherry-pick it under @" or "cherry-pick it onto HEAD", function()
       rw.cherry_pick(a, c)
+    end)
+  end
+  if a.kind == "jj" or c.head then
+    add("p", a.kind == "jj" and "pick another commit in after it (hash, bookmark)" or "cherry-pick a commit onto it (hash, branch)", function()
+      rw.pick_into(a, c)
     end)
   end
   if a.kind == "jj" and not c.immutable then

@@ -231,6 +231,7 @@ In the commit graph (`:RiftLog`, `?` shows them all):
 | `b` | git: new branch here · jj: set a bookmark here |
 | `S` | jj: split it (makes it `@` and opens the status view) |
 | `P` | the reorder plan for the whole branch, starting on this commit |
+| `p` | jj: pick another commit in right after this one: type a hash, bookmark or revset (`jj duplicate … --insert-after`). A full hash you don't have yet is fetched from the remote first, so a hash someone sends you is enough. git: cherry-picks onto `HEAD` (`p` on the `HEAD` commit) |
 | `n` | jj: new change on top of this one (a branch off it; what's above stays put) |
 | `N` | jj: new change right after this one, inside the chain: what was above it moves onto the new change (`jj new --insert-after`) |
 | `X` | jj: resolve this commit's conflicts in a new change on top |

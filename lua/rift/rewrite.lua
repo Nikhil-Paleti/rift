@@ -461,6 +461,84 @@ function M.split(a, c)
   end)
 end
 
+--- p in the graph: copy another commit (a hash, a bookmark, any jj revset) in right
+--- after `target`, from anyone or any branch; what was above `target` moves on top of
+--- the copy. A full hash you don't have yet is fetched from a remote first. git:
+--- cherry-picks onto HEAD only.
+function M.pick_into(a, target)
+  local full = "^" .. string.rep("%x", 40) .. "$"
+  local prompt = a.kind == "jj" and ("Pick in after %s (hash, bookmark or revset): "):format(target.short)
+    or "Cherry-pick onto HEAD (hash or branch): "
+  vim.ui.input({ prompt = prompt }, function(text)
+    text = vim.trim(text or "")
+    if text == "" then
+      return
+    end
+    util.spawn(function()
+      if busy(a) then
+        return
+      end
+      local remote = require("rift.remote")
+      local tag
+      local function cleanup()
+        if tag then
+          remote.drop_tag(a, tag)
+        end
+      end
+      if a.kind ~= "jj" then
+        if vim.trim(a:run({ "rev-parse", "HEAD" }).stdout) ~= target.id then
+          return util.notify("git cherry-picks onto HEAD: p on the HEAD commit (or check out " .. target.short .. " first)")
+        end
+        local id = vim.trim(a:run({ "rev-parse", "--verify", "--quiet", text .. "^{commit}" }).stdout)
+        if id == "" and text:match(full) then
+          local err
+          tag, err = remote.fetch_commit(a, text)
+          if not tag then
+            return util.warn(err)
+          end
+          id = text
+        end
+        if id == "" then
+          return util.warn(text .. " isn't a commit here (a full hash gets fetched)")
+        end
+        M.cherry_pick(a, { id = id, short = id:sub(1, 8) })
+        return cleanup()
+      end
+      local function ids()
+        local res = a:run({ "log", "--no-graph", "-r", text, "-T", 'commit_id ++ "\n"' })
+        return res.code == 0 and util.lines(res.stdout) or nil
+      end
+      local list = ids()
+      if not list and text:match(full) then
+        local err
+        tag, err = remote.fetch_commit(a, text)
+        if not tag then
+          return util.warn(err)
+        end
+        list = ids()
+      end
+      if not list or #list == 0 then
+        cleanup()
+        return util.warn(text .. " isn't a commit here (a full 40-character hash gets fetched from the remote)")
+      end
+      local res = a:run({ "duplicate", text, "--insert-after", target.id }, true)
+      cleanup()
+      if res.code ~= 0 then
+        fail("couldn't pick " .. text, res)
+        return ops.refresh_all()
+      end
+      local what = #list == 1 and list[1]:sub(1, 8) or (#list .. " commits")
+      local conflicted = a:run({ "log", "--no-graph", "-r", ("%s+ & conflicts()"):format(target.id), "-T", '"x"' })
+      if vim.trim(conflicted.stdout) ~= "" then
+        util.warn(("picked %s in after %s, with conflicts: X on it resolves them, u undoes the pick"):format(what, target.short))
+      else
+        util.notify(("picked %s in after %s · u undoes it"):format(what, target.short))
+      end
+      ops.refresh_all()
+    end)
+  end)
+end
+
 -- Plans -------------------------------------------------------------------------------
 
 M._git_line = git_line
