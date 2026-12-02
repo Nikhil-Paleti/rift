@@ -409,6 +409,27 @@ return {
     end,
   },
   {
+    "git: p with a merge commit's hash says rift only picks plain commits",
+    function()
+      local dir = H.git_repo()
+      H.sh(dir, "git stash -q -u && git checkout -q main && git checkout -q -b side")
+      H.write(dir, "side.txt", "side\n")
+      H.sh(dir, "git add -A && git commit -qm side && git checkout -q main && git merge -q --no-ff side -m merged")
+      local merge = H.sh(dir, "git rev-parse HEAD")
+      H.sh(dir, "git checkout -q feature && git stash pop -q")
+      local head = H.sh(dir, "git rev-parse HEAD")
+      local l = H.open_log(dir)
+      H.log_goto(l, "f3")
+      with_input(merge, function()
+        H.keys("p")
+      end)
+      H.settle()
+      H.eq(head, H.sh(dir, "git rev-parse HEAD"))
+      H.eq(nil, require("rift.ops").state(l.adapter))
+      H.contains(table.concat(H.notes, "\n"), "is a merge")
+    end,
+  },
+  {
     "git: c on a visual selection picks several commits, oldest first, and u undoes them together",
     function()
       local dir = H.git_repo()

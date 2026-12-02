@@ -525,7 +525,9 @@ function M.pick_into(a, target)
           end
           return M.cherry_pick(a, cs)
         end
-        M.cherry_pick(a, { id = id, short = id:sub(1, 8) })
+        -- cherry_pick refuses merges; say so instead of a failed rebase.
+        local parents = vim.split(vim.trim(a:run({ "rev-list", "--parents", "-n", "1", id }).stdout), " ")
+        M.cherry_pick(a, { id = id, short = id:sub(1, 8), merge = #parents > 2 })
         return cleanup()
       end
       -- A bookmark (feature, or feature@origin) brings its whole branch: every commit on
