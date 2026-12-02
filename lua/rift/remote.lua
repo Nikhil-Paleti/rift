@@ -260,14 +260,27 @@ local function jj_menu(a, name, with_push)
         sections[#sections + 1] = { name and ("Push " .. name) or "Push", rows = rows }
       end
     end
-    sections[#sections + 1] = {
-      "Fetch",
-      rows = {
-        { "F", "fetch trunk and the bookmarks you track", function() util.spawn(M.fetch, a) end, "· then rebase in the log (r)" },
-        { "a", "fetch everything from every remote", function() util.spawn(M.fetch_all, a) end, "· slow on a big remote" },
-        { "n", "refresh remote bookmark names", function() util.spawn(M.refresh_names, a) end, "· no commits; drops deleted ones" },
-      },
+    local fetch_rows = {
+      { "F", "fetch trunk and the bookmarks you track", function() util.spawn(M.fetch, a) end, "· then rebase in the log (r)" },
     }
+    -- Just this bookmark (the one the push menu names), when the remote has it.
+    local here = name or M.jj_here(a)[1]
+    if here and #remotes > 0 then
+      local rem
+      for _, r in ipairs(remotes) do
+        if not rem and M.jj_tracking(a, here, r).present then
+          rem = r
+        end
+      end
+      if rem then
+        fetch_rows[#fetch_rows + 1] = { "b", ("fetch only %s"):format(here), function() util.spawn(M.fetch_branch, a, rem, here) end, "· from " .. rem }
+      end
+    end
+    vim.list_extend(fetch_rows, {
+      { "a", "fetch everything from every remote", function() util.spawn(M.fetch_all, a) end, "· slow on a big remote" },
+      { "n", "refresh remote bookmark names", function() util.spawn(M.refresh_names, a) end, "· no commits; drops deleted ones" },
+    })
+    sections[#sections + 1] = { "Fetch", rows = fetch_rows }
     vim.schedule(function()
       require("rift.screen").menu(sections)
     end)

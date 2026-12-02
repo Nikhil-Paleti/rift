@@ -639,6 +639,31 @@ local cases = {
     end,
   },
   {
+    "jj: F then b fetches only the current bookmark",
+    function()
+      local dir = H.jj_repo()
+      local bare = H.bare_remote(dir, true)
+      H.sh(dir, "git push -q origin main feature")
+      jj(dir, "git fetch")
+      jj(dir, "bookmark track feature@origin")
+      local other = H.tmpdir("other")
+      H.sh(other, "git clone -q " .. bare .. " c && cd c && git checkout -q feature && git commit -q --allow-empty -m on-feature && git push -q origin feature"
+        .. " && git checkout -q main && git commit -q --allow-empty -m on-main && git push -q origin main")
+      local function at(name)
+        return jj(dir, ("log --no-graph -r 'remote_bookmarks(exact:%q, exact:\"origin\")' -T commit_id"):format(name))
+      end
+      local main_before = at("main")
+      H.screen(dir)
+      local lines = menu("F")
+      H.contains(lines, "b    fetch only feature  · from origin")
+      H.keys("b")
+      H.settle()
+      H.eq(H.sh(bare, "git rev-parse feature"), at("feature"))
+      H.eq(main_before, at("main"), "main isn't fetched")
+      H.eq("fetch feature@origin", entries(dir)[#entries(dir)].label)
+    end,
+  },
+  {
     "jj: F then n lists remote bookmark names without fetching and drops deleted ones",
     function()
       local dir = H.jj_repo()
