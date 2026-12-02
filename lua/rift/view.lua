@@ -440,24 +440,42 @@ function View:text_buf(name, path, lines)
   return buf
 end
 
---- Your real file, editable.
+--- Your real file, editable. When it's open in another Neovim (a swap file exists),
+--- it opens read-only and rift won't write it: its writes could clobber the other
+--- Neovim's unsaved edits, and a crash's swap file is left for you to recover.
 function View:real_buf(path)
   local abs = util.join(self.adapter.root, path)
   local buf = vim.fn.bufadd(abs)
   vim.bo[buf].buflisted = true
   if not api.nvim_buf_is_loaded(buf) then
-    -- Open in another Neovim (a swap file exists): Vim's ATTENTION prompt would stop
-    -- bufload with E325. Open it anyway, like "Edit anyway" at that prompt.
-    local shortmess = vim.o.shortmess
-    vim.o.shortmess = shortmess .. "A"
-    local ok, err = pcall(vim.fn.bufload, buf)
-    vim.o.shortmess = shortmess
-    if not ok then
-      util.warn(("couldn't load %s: %s"):format(path, tostring(err):gsub("^Vim:", "")))
+    -- bufload never asks about a swap file (no ATTENTION dialog, no SwapExists):
+    -- it loads anyway and takes the next free swap name. `silent` keeps its
+    -- ATTENTION message off the screen; rift says it below instead.
+    local ok, err = pcall(vim.cmd, ("silent call bufload(%d)"):format(buf))
+    if not ok or not api.nvim_buf_is_loaded(buf) then
+      util.warn(("couldn't load %s: %s"):format(path, tostring(err or "unknown error"):gsub("^Vim:", "")))
+      -- Show what's on disk, read-only, rather than an empty buffer rift might save.
+      local lines = vim.fn.filereadable(abs) == 1 and vim.fn.readfile(abs) or {}
+      return self:text_buf("unloaded:" .. path, path, lines)
+    end
+    -- Another swap file was there first (another Neovim has it open, or one
+    -- crashed), so this buffer's own swap file isn't the first name, *.swp.
+    local swap = api.nvim_buf_is_loaded(buf) and vim.fn.swapname(buf) or ""
+    local swapped = swap ~= "" and not swap:match("%.swp$")
+    if swapped then
+      vim.b[buf].rift_swap = true
+      vim.bo[buf].readonly = true
+      vim.bo[buf].modifiable = false
+      util.warn(("%s has a swap file (open in another Neovim, or left by a crash): read-only here, and rift won't change it"):format(path))
     end
   end
   map_diff_keys(self, buf, true)
   return buf
+end
+
+--- Whether rift may write `buf` (your real file, not one open read-only elsewhere).
+function View.writable(buf)
+  return vim.bo[buf].buftype == "" and not vim.b[buf].rift_swap and not vim.bo[buf].readonly
 end
 
 -- Loading ----------------------------------------------------------------------------

@@ -828,6 +828,10 @@ local function git_unstage(view, sel)
 end
 
 local function write_real(view, buf, lines)
+  if not require("rift.view").writable(buf) then
+    util.warn(vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":t") .. " is read-only here (open in another Neovim?): nothing changed")
+    return false
+  end
   vim.bo[buf].modifiable = true
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   api.nvim_buf_call(buf, function()
@@ -971,7 +975,11 @@ local function jj_move_hunks(view, f, sel, into, label, opts)
   opts = opts or {}
   local a = view.adapter
   save_buf(view)
-  local left, right, side = diff_sides(view, sel)
+  local left, right, side, rbuf = diff_sides(view, sel)
+  if not require("rift.view").writable(rbuf) then
+    util.warn(f.path .. " is read-only here (open in another Neovim?): nothing changed")
+    return false
+  end
   local partial, n = hunks.move(left, right, side == "left" and "from" or "to", sel.l1, sel.l2)
   if not partial then
     util.notify("no change there")
