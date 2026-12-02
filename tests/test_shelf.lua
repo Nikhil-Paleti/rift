@@ -61,7 +61,7 @@ local cases = {
       git(dir, "stash push -q -m second")
       local s = H.screen(dir, "shelf")
       local lines = H.screen_lines(s)
-      H.contains(lines, "1 status  2 log  3 branches  4 stash")
+      H.contains(lines, "1 status  2 graph  3 branches  4 stash")
       H.contains(lines, "Stashes 2")
       H.contains(lines, "stash@{0}  second")
       H.contains(lines, "stash@{1}  first")

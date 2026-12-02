@@ -79,7 +79,7 @@ local cases = {
       local dir = H.git_repo()
       local s = H.screen(dir)
       local lines = H.screen_lines(s)
-      H.contains(lines, "1 status  2 log  3 branches  4 stash")
+      H.contains(lines, "1 status  2 graph  3 branches  4 stash")
       H.contains(lines, "Local 2")
       H.contains(lines, "⎇ feature  → origin/feature ↑2")
       H.contains(lines, "⎇ main  no upstream")
@@ -584,7 +584,7 @@ local cases = {
       local lines = H.screen_lines(s)
       H.contains(lines, "4 op log")
       H.contains(lines, "Bookmarks 2")
-      H.contains(lines, "⎇ feature  not on a remote")
+      H.contains(lines, "⎇ feature  local only")
       H.eq("feature", s:item_at().ref.name)
       local m = menu("P")
       H.contains(m, "p    push feature to origin  · new on origin")
@@ -592,18 +592,17 @@ local cases = {
       H.keys("p")
       H.settle()
       H.eq(jj(dir, "log --no-graph -r feature -T commit_id"), H.sh(bare, "git rev-parse feature"))
-      H.contains(H.screen_lines(s), "⎇ feature  → feature@origin")
-      H.contains(H.screen_lines(s), "Tracked on origin 1\n ⇡ feature@origin")
-      H.contains(H.side_lines(s), "✓ push feature to origin")
-      -- Untrack it from the remote row: it leaves the tracked section (untracked ones
-      -- only show after W). t on the bookmark tracks it again.
-      H.screen_goto(s, "⇡ feature@origin")
-      H.keys("t")
+      -- One row per bookmark: its sync with origin says it all (no tracked section).
+      H.contains(H.screen_lines(s), "⎇ feature  origin ✓")
+      H.not_contains(H.screen_lines(s), "Tracked on")
       H.not_contains(H.screen_lines(s), "⇡ feature@origin")
-      H.contains(H.screen_lines(s), "⎇ feature  feature@origin not tracked")
+      H.contains(H.side_lines(s), "✓ push feature to origin")
+      -- t on the bookmark stops tracking its remote copy, and t again tracks it.
       H.screen_goto(s, "⎇ feature")
       H.keys("t")
-      H.contains(H.screen_lines(s), "Tracked on origin 1\n ⇡ feature@origin")
+      H.contains(H.screen_lines(s), "⎇ feature  origin, not tracked")
+      H.keys("t")
+      H.contains(H.screen_lines(s), "⎇ feature  origin ✓")
       menu("F", "F")
       H.ok(entries(dir)[#entries(dir)].ok, "fetch ran")
     end,
@@ -728,12 +727,11 @@ local cases = {
       H.contains(H.notes, "newone@origin isn't fetched yet: f fetches it")
       H.keys("f")
       H.settle()
-      -- Fetched and tracked: a bookmark of yours, and in the tracked section.
-      H.contains(H.screen_lines(s), "⎇ newone")
-      H.contains(H.screen_lines(s), "⇡ newone@origin")
-      H.screen_goto(s, "⇡ newone@origin")
-      H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
-      H.contains(cursor_hls(s), "RiftRev")
+      -- Fetched and tracked: one of your bookmarks now, in sync with origin.
+      H.not_contains(H.screen_lines(s), "⇡ newone@origin")
+      H.screen_goto(s, "⎇ newone")
+      H.eq("newone@origin", s:item_at().ref.upstream)
+      H.contains(H.screen_lines(s), "origin ✓")
     end,
   },
   {
@@ -754,7 +752,8 @@ local cases = {
       H.keys("f")
       H.settle()
       H.not_contains(H.screen_lines(s), "not tracked ↓")
-      H.contains(H.screen_lines(s), "Tracked on origin 1\n ⇡ feature@origin")
+      H.screen_goto(s, "⎇ feature")
+      H.eq("feature@origin", s:item_at().ref.upstream, "tracked now")
     end,
   },
   {

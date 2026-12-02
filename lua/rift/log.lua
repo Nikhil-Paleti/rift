@@ -489,7 +489,6 @@ function Log:render()
   end
   local a = self.adapter
   local b = panel.builder()
-  b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. a.name, "RiftDim" } })
   require("rift.screen").tabs(b, "log", a)
   b:blank()
   self:scope_line(b)

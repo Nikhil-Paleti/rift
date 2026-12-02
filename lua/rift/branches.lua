@@ -663,8 +663,78 @@ local function ab(chunks, ahead, behind)
   end
 end
 
+local function pad(text, width)
+  return text .. string.rep(" ", math.max(0, width - vim.fn.strdisplaywidth(text)))
+end
+
+--- A bookmark's sync with its remote, short: origin ✓ / origin ↑1 / origin ↓2 / local only.
+local function jj_sync(r)
+  if r.kind == "remote" then
+    if r.unfetched then
+      return {}
+    end
+    local out = { { "not tracked", "RiftDim" } }
+    if r.behind_origin then
+      out[#out + 1] = { " ↓", "RiftRemoved" }
+    end
+    return out
+  end
+  if r.conflict then
+    return { { "conflict", "RiftStatusX" } }
+  elseif not r.present then
+    return { { "deleted · P pushes it", "RiftDim" } }
+  elseif r.upstream then
+    local rem = r.upstream:match("@([^@]+)$") or "origin"
+    local out = { { rem .. " ", "RiftDim" } }
+    if (r.ahead or 0) == 0 and (r.behind or 0) == 0 then
+      out[#out + 1] = { "✓", "RiftAdded" }
+    end
+    if (r.ahead or 0) > 0 then
+      out[#out + 1] = { "↑" .. r.ahead, "RiftAdded" }
+    end
+    if (r.behind or 0) > 0 then
+      out[#out + 1] = { "↓" .. r.behind, "RiftRemoved" }
+    end
+    return out
+  elseif r.untracked_remote then
+    local rem = r.untracked_remote:match("@([^@]+)$") or "origin"
+    return { { rem .. ", not tracked", "RiftDim" } }
+  end
+  return { { "local only", "RiftDim" } }
+end
+
+local function width_of(chunks)
+  local n = 0
+  for _, c in ipairs(chunks) do
+    n = n + vim.fn.strdisplaywidth(c[1])
+  end
+  return n
+end
+
+--- jj: one row in columns: name, sync, change id, age, description.
+function Branches:jj_row(b, r)
+  local chunks = { r.head and { "▎", "RiftAccent" } or { " " } }
+  local icon = r.kind == "local" and "⎇" or "⇡"
+  local name_hl = r.head and "RiftStrong" or r.unfetched and "RiftUnfetched" or "RiftRev"
+  vim.list_extend(chunks, { { icon .. " ", r.unfetched and "RiftUnfetched" or "RiftKey" }, { pad(r.name, self.name_w or 0), name_hl }, { "  " } })
+  local sync = jj_sync(r)
+  vim.list_extend(chunks, sync)
+  chunks[#chunks + 1] = { string.rep(" ", math.max(0, (self.sync_w or 0) - width_of(sync))) .. "  " }
+  if not r.unfetched and not (r.lazy and not r.dated) then
+    vim.list_extend(chunks, { { pad(r.short or "", 8), "RiftHash" }, { "  " }, { pad(r.date or "", 4), "RiftDim" }, { "  " } })
+    local room = (api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80) - width_of(chunks) - 1
+    if room >= 8 then
+      chunks[#chunks + 1] = { trunc(r.subject or (r.conflict and "" or "(no description)"), room), r.subject and "RiftFile" or "RiftDim" }
+    end
+  end
+  b:add(chunks, { kind = "ref", id = r.kind .. ":" .. r.full, ref = r })
+end
+
 function Branches:row(b, r)
   local a = self.adapter
+  if a.kind == "jj" and r.kind ~= "tag" then
+    return self:jj_row(b, r)
+  end
   local chunks = { r.head and { "▎", "RiftAccent" } or { " " } }
   local icon = r.kind == "local" and "⎇" or r.kind == "tag" and "◆" or "⇡"
   -- A remote branch known only by name (not fetched) is drawn lighter.
@@ -777,6 +847,24 @@ function Branches:render_list(b)
     b:blank()
   end
   local any = false -- a section is above, so the next one gets a blank line
+  if a.kind == "jj" then
+    -- Column widths for the rows: the longest name and sync text shown.
+    self.name_w, self.sync_w = 0, 0
+    local function measure(list)
+      for _, r in ipairs(list) do
+        self.name_w = math.min(36, math.max(self.name_w, vim.fn.strdisplaywidth(r.name)))
+        self.sync_w = math.max(self.sync_w, width_of(jj_sync(r)))
+      end
+    end
+    measure(locals)
+    if d.all then
+      for _, g in ipairs(groups) do
+        measure(vim.tbl_filter(function(r)
+          return not r.tracked
+        end, g.list))
+      end
+    end
+  end
   if not match or #locals > 0 then
     any = true
     if self:section(b, "local", a.kind == "jj" and "Bookmarks" or "Local", #locals) then
@@ -787,25 +875,13 @@ function Branches:render_list(b)
     end
   end
   if a.kind == "jj" then
-    -- jj: tracked remote bookmarks always; the untracked ones (names from the remote)
-    -- once W asks for them.
+    -- jj: a tracked remote bookmark is its local one (that row shows how they compare),
+    -- so only the untracked ones get rows, once W asks the remote for them.
     for _, g in ipairs(groups) do
-      local tracked, untracked = {}, {}
+      local untracked = {}
       for _, r in ipairs(g.list) do
-        if r.tracked then
-          tracked[#tracked + 1] = r
-        else
+        if not r.tracked then
           untracked[#untracked + 1] = r
-        end
-      end
-      if #tracked > 0 then
-        if any then
-          b:blank()
-        end
-        any = true
-        local key = "remote:" .. g.name
-        if self:section(b, key, "Tracked on " .. g.name, #tracked) then
-          self:rows(b, key, tracked)
         end
       end
       if d.all and #untracked > 0 then

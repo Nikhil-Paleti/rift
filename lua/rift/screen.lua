@@ -33,12 +33,12 @@ end
 
 -- Tabs -----------------------------------------------------------------------------
 
---- The "1 status  2 log  3 branches  4 stash" line, `on` highlighted.
+--- The "1 status  2 graph  3 bookmarks  4 op log" line, `on` highlighted.
 function M.tabs(b, on, a)
   local items = {
     { "1", "status" },
-    { "2", "log" },
-    { "3", "branches" },
+    { "2", "graph", key = "log" },
+    { "3", a and a.kind == "jj" and "bookmarks" or "branches", key = "branches" },
     { "4", util.shelf_name(a), key = "shelf" },
   }
   local line = { { " " } }
@@ -276,7 +276,6 @@ function Screen:render()
   end
   local a = self.adapter
   local b = panel.builder()
-  b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. a.name, "RiftDim" } })
   M.tabs(b, self.kind, a)
   b:blank()
   if self.error then
@@ -314,8 +313,8 @@ function Screen:set_winbar()
   if not api.nvim_win_is_valid(self.win) then
     return
   end
-  -- The title stays up here; the keys are in the hint bar at the bottom.
-  vim.wo[self.win].winbar = "%#RiftWinbarRev# " .. self.title .. "%#RiftWinbarSep# │ %#RiftWinbarPath#" .. self.adapter.name
+  -- The tab line in the list says where you are; the keys are in the hint bar.
+  vim.wo[self.win].winbar = ""
   require("rift.hintbar").update(self.tab)
 end
 

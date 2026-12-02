@@ -378,7 +378,6 @@ end
 function M.render_panel(b, view)
   local a = view.adapter
   local info = view.status_info
-  b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. a.name, "RiftDim" } })
   tabs(b, "status", a)
   b:blank()
   if view.error then
