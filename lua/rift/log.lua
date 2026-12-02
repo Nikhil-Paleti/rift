@@ -51,7 +51,7 @@ M.actions = {
   squash = { "squash into its parent, keeping the parent's message", function(l) l:with(function(c) require("rift.rewrite").squash(l.adapter, c) end) end },
   drop = { util.by_kind("drop this commit", "abandon this commit"), function(l) l:with(function(c) require("rift.rewrite").drop(l.adapter, c) end) end },
   rebase = { "rebase this and what's above it onto…", function(l) l:with(function(c) require("rift.rewrite").rebase(l.adapter, c) end) end },
-  cherry_pick = { util.by_kind("cherry-pick it onto HEAD", "cherry-pick it under @ (jj duplicate)"), function(l) l:with(function(c) require("rift.rewrite").cherry_pick(l.adapter, c) end) end },
+  cherry_pick = { util.by_kind("cherry-pick it onto HEAD (or the selected commits)", "cherry-pick it under @ (or the selected changes)"), function(l) l:with(function(c) require("rift.rewrite").cherry_pick(l.adapter, c) end) end },
   bookmark = { util.by_kind("new branch here", "set a bookmark here"), function(l) l:with(function(c) require("rift.rewrite").bookmark(l.adapter, c) end) end },
   split = { util.by_kind(nil, "split this change: edit it, then S in status"), function(l) l:with(function(c) require("rift.rewrite").split(l.adapter, c) end) end },
   plan = { "reorder plan: reorder, drop and fold commits at once", function(l) require("rift.plan").open(l) end },
@@ -69,6 +69,16 @@ M.actions = {
   refresh = { "refresh", function(l) l:refresh() end },
   close = { "close the log", function(l) l:close() end },
   help = { "this help", function(l) l:help() end },
+}
+
+-- Actions that also work on a visual selection of commits.
+local VISUAL = {
+  cherry_pick = function(l, cs)
+    if #cs == 0 then
+      return util.notify("no commits selected")
+    end
+    require("rift.rewrite").cherry_pick(l.adapter, cs)
+  end,
 }
 
 local HELP_GROUPS = {
@@ -161,6 +171,13 @@ function Log:install_keys()
       vim.keymap.set("n", lhs, function()
         M.run(action)
       end, { buffer = self.buf, nowait = true, silent = true, desc = "rift log: " .. action })
+      if VISUAL[action] then
+        vim.keymap.set("x", lhs, function()
+          local from, to = vim.fn.line("v"), vim.fn.line(".")
+          api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+          VISUAL[action](self, self:commits_between(math.min(from, to), math.max(from, to)))
+        end, { buffer = self.buf, nowait = true, silent = true, desc = "rift log: " .. action .. " the selected commits" })
+      end
     end
   end
   -- The commit pane: <CR> on a file opens the diff there.
@@ -248,6 +265,19 @@ function Log:commit_at(lnum)
       return self.rows[item.idx].commit, l
     end
   end
+end
+
+--- The commits drawn on lines `from`..`to`, newest first (graph order).
+function Log:commits_between(from, to)
+  local out, seen = {}, {}
+  for l = from, to do
+    local item = self.line_map[l]
+    if item and item.kind == "commit" and not seen[item.idx] then
+      seen[item.idx] = true
+      out[#out + 1] = self.rows[item.idx].commit
+    end
+  end
+  return out
 end
 
 function Log:line_of(k)

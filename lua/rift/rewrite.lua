@@ -323,48 +323,82 @@ end
 
 -- Cherry-pick ----------------------------------------------------------------------
 
---- Copy commit `c` onto where you are. git: a one-line rebase todo
---- (`pick <id>` onto HEAD), so conflicts stop like any rift rebase (resolve
---- and stage, C finishes, A aborts) and u undoes it from the branch reflog.
---- jj: `jj duplicate <rev> -B @`, so the copy lands under your working copy,
---- on top of your stack, the way git's lands on HEAD.
-function M.cherry_pick(a, c)
+local function jj_op(a)
+  return util.lines(a:run({ "op", "log", "-n", "1", "--no-graph", "-T", 'id ++ "\\n"' }).stdout)[1]
+end
+
+--- Copy commit `cs` (one commit, or a list newest first as the graph draws
+--- them) onto where you are, oldest first. git: one rebase todo of `pick`
+--- lines onto HEAD, so conflicts stop like any rift rebase (resolve and stage,
+--- C finishes, A aborts) and u undoes all of it from the branch reflog.
+--- jj: `jj duplicate <rev> -B @` for each, so the copies stack up under your
+--- working copy, on top of your stack, the way git's land on HEAD; u undoes
+--- them together.
+function M.cherry_pick(a, cs)
+  if cs.id then
+    cs = { cs }
+  end
+  local list = {}
+  for i = #cs, 1, -1 do
+    list[#list + 1] = cs[i]
+  end
+  local what = #list == 1 and list[1].short or (#list .. " commits")
   util.spawn(function()
     if busy(a) then
       return
     end
     if a.kind == "jj" then
-      if c.wc then
-        return util.warn(c.short .. " is @, your working copy: pick a commit from another branch")
+      local revs = {}
+      for _, c in ipairs(list) do
+        if c.wc then
+          return util.warn(c.short .. " is @, your working copy: pick a commit from another branch")
+        end
+        revs[#revs + 1] = c.id
       end
-      local mine = a:run({ "log", "--no-graph", "-r", ("(%s) & ::@"):format(c.id), "-T", '"x"' })
-      if vim.trim(mine.stdout) ~= "" then
-        return util.warn(c.short .. " is already below @: W or / shows changes from other branches")
+      local mine = a:run({ "log", "--no-graph", "-r", ("(%s) & ::@"):format(table.concat(revs, " | ")), "-T", 'change_id.shortest(8) ++ "\\n"' })
+      local below = util.lines(mine.stdout)[1]
+      if below then
+        return util.warn(below .. " is already below @: W or / shows changes from other branches")
       end
-      local res = a:run({ "duplicate", c.id, "--insert-before", "@" }, true)
-      if res.code ~= 0 then
-        return fail("couldn't cherry-pick " .. c.short, res)
+      local before = jj_op(a)
+      for _, c in ipairs(list) do
+        local res = a:run({ "duplicate", c.id, "--insert-before", "@" }, true)
+        if res.code ~= 0 then
+          fail("couldn't cherry-pick " .. c.short, res)
+          break
+        end
       end
-      local conflicted = a:run({ "log", "--no-graph", "-r", "(parents(@) | @) & conflicts()", "-T", '"x"' })
+      local after = jj_op(a)
+      if #list > 1 and after ~= before then
+        ops.groups[a.root] = { before = before, after = after, what = "the cherry-pick of " .. what }
+      end
+      local conflicted = a:run({ "log", "--no-graph", "-r", ("(@ | ancestors(@-, %d)) & conflicts()"):format(#list), "-T", '"x"' })
       if vim.trim(conflicted.stdout) ~= "" then
-        util.warn(("picked %s under @ with conflicts: X on the conflicted change resolves them, u undoes the pick"):format(c.short))
-      else
-        util.notify(("picked %s under @ · u undoes it"):format(c.short))
+        util.warn(("picked %s under @ with conflicts: X on the conflicted change resolves them, u undoes the pick"):format(what))
+      elseif after ~= before then
+        util.notify(("picked %s under @ · u undoes it"):format(what))
       end
       return ops.refresh_all()
     end
-    if c.merge then
-      return util.warn(c.short .. " is a merge: rift only cherry-picks plain commits")
-    end
-    if a:run({ "merge-base", "--is-ancestor", c.id, "HEAD" }).code == 0 then
-      return util.warn(c.short .. " is already on your branch: W or / shows commits from other branches")
+    local todo = {}
+    for _, c in ipairs(list) do
+      if c.merge then
+        return util.warn(c.short .. " is a merge: rift only cherry-picks plain commits")
+      end
+      if a:run({ "merge-base", "--is-ancestor", c.id, "HEAD" }).code == 0 then
+        return util.warn(c.short .. " is already on your branch: W or / shows commits from other branches")
+      end
+      todo[#todo + 1] = "pick " .. c.id
     end
     local before = vim.trim(a:run({ "rev-parse", "HEAD" }).stdout)
-    if git_rebase(a, "HEAD", { "pick " .. c.id }, "cherry-pick", { args = { "--empty=drop" } }) then
-      if vim.trim(a:run({ "rev-parse", "HEAD" }).stdout) == before then
-        util.notify(("%s is already applied here: nothing to pick"):format(c.short))
+    if git_rebase(a, "HEAD", todo, "cherry-pick", { args = { "--empty=drop" } }) then
+      local n = tonumber(vim.trim(a:run({ "rev-list", "--count", before .. "..HEAD" }).stdout)) or 0
+      if n == 0 then
+        util.notify(("%s %s already applied here: nothing to pick"):format(what, #list == 1 and "is" or "are"))
+      elseif n < #list then
+        util.notify(("picked %d of %s onto %s (the rest were already applied) · u undoes it"):format(n, what, a:current_name() or "HEAD"))
       else
-        util.notify(("picked %s onto %s · u undoes it"):format(c.short, a:current_name() or "HEAD"))
+        util.notify(("picked %s onto %s · u undoes it"):format(what, a:current_name() or "HEAD"))
       end
     end
     ops.refresh_all()

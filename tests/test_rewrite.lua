@@ -59,6 +59,13 @@ local function short(dir, subject, jj)
   return H.sh(dir, ("git log --format=%%h --grep='^%s$' main..HEAD"):format(subject))
 end
 
+--- Select log rows `first`..`last` (subjects) in visual line mode and press `keys`.
+local function visual(l, first, last, keys)
+  local a, b = H.log_goto(l, first), H.log_goto(l, last)
+  api.nvim_win_set_cursor(l.win, { math.min(a, b), 0 })
+  H.keys("V" .. (math.abs(b - a) > 0 and (math.abs(b - a) .. "j") or "") .. keys)
+end
+
 local jj = vim.fn.executable("jj") == 1
 
 return {
@@ -401,6 +408,29 @@ return {
       H.contains(table.concat(H.notes, "\n"), "already applied")
     end,
   },
+  {
+    "git: c on a visual selection picks several commits, oldest first, and u undoes them together",
+    function()
+      local dir = H.git_repo()
+      H.sh(dir, "git stash -q -u && git checkout -q main")
+      H.write(dir, "a.txt", "a\n")
+      H.sh(dir, "git add a.txt && git commit -qm main-3")
+      H.write(dir, "b.txt", "b\n")
+      H.sh(dir, "git add b.txt && git commit -qm main-4 && git checkout -q feature && git stash pop -q")
+      local l = H.open_log(dir)
+      with_input("HEAD..main", function()
+        H.keys("/")
+      end)
+      visual(l, "main-4", "main-3", "c")
+      H.eq({ "main-4", "main-3", "f3", "f2", "f1" }, subjects(dir))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.contains(table.concat(H.notes, "\n"), "picked 2 commits")
+      H.answer(true, function()
+        H.keys("u")
+      end)
+      H.eq({ "f3", "f2", "f1" }, subjects(dir))
+    end,
+  },
   -- jj ----------------------------------------------------------------------------
   {
     "jj: d describes any change, s squashes, x abandons",
@@ -576,6 +606,33 @@ return {
       H.eq("main-3", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
       H.eq("true", H.sh(dir, "jj log --no-graph -r @- -T conflict 2>/dev/null"))
       H.contains(table.concat(H.notes, "\n"), "with conflicts")
+    end,
+  },
+  {
+    "jj: c on a visual selection stacks the copies under @, and u undoes them together",
+    function()
+      if not jj then
+        return
+      end
+      local dir = H.jj_repo()
+      local wc = H.sh(dir, "jj log --no-graph -r @ -T change_id 2>/dev/null")
+      H.sh(dir, "jj new main 2>/dev/null")
+      H.write(dir, "a.txt", "a\n")
+      H.sh(dir, "jj commit -m main-3 2>/dev/null")
+      H.write(dir, "b.txt", "b\n")
+      H.sh(dir, "jj commit -m main-4 2>/dev/null && jj abandon @ 2>/dev/null && jj edit " .. wc .. " 2>/dev/null")
+      local l = H.open_log(dir)
+      l.revs = "main::"
+      l:refresh()
+      H.settle()
+      visual(l, "main-4", "main-3", "c")
+      H.eq("main-4", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.eq("main-3", H.sh(dir, "jj log --no-graph -r @-- -T description 2>/dev/null"))
+      H.eq("f3", H.sh(dir, "jj log --no-graph -r @--- -T description 2>/dev/null"))
+      H.eq("return { a = 2 }\n", H.read(dir, "src/util.lua"))
+      H.keys("u")
+      H.eq("f3", H.sh(dir, "jj log --no-graph -r @- -T description 2>/dev/null"))
+      H.ok(not vim.uv.fs_stat(dir .. "/a.txt"), "a.txt gone again")
     end,
   },
 }

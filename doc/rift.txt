@@ -113,8 +113,9 @@ commit; `<CR>` opens its diff. On a commit:
   x   drop (git) / abandon (jj), after asking
   r   rebase it and what's above it onto a ref you pick
   c   cherry-pick it (git: onto HEAD · jj: `jj duplicate` under @). W or /
-      shows commits from other branches. A git conflict stops like a
-      rebase (C finishes, A aborts); u undoes the pick
+      shows commits from other branches. In visual mode it picks every
+      selected commit, oldest first. A git conflict stops like a rebase
+      (C finishes, A aborts); u undoes the whole pick
   b   new branch (git) / set a bookmark (jj) here
   S   jj: split it (edit it, then select lines and press S in status)
   X   jj: resolve this commit's conflicts in a new change on top
