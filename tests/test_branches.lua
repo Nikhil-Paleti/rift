@@ -826,6 +826,45 @@ local cases = {
       H.eq("up to date", o.summarize("push", { code = 0, stdout = "", stderr = "Nothing changed.\n" }))
     end,
   },
+  {
+    "git: c on a branch opens its commits you don't have in the graph, and c there picks one",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ main")
+      H.keys("c")
+      local l = require("rift.log").get()
+      H.ok(l and l.revs == "HEAD..main", "log opened on HEAD..main")
+      H.eq({ "main-2" }, vim.tbl_map(function(c)
+        return c.subject
+      end, l:commits()))
+      H.log_goto(l, "main-2")
+      H.keys("c")
+      H.eq("main-2", git(dir, "log -1 --format=%s"))
+      H.eq("f3", git(dir, "log -1 --format=%s HEAD~1"))
+    end,
+  },
+  {
+    "jj: c on a bookmark opens its changes you don't have in the graph, and c there picks one",
+    function()
+      if vim.fn.executable("jj") ~= 1 then
+        return
+      end
+      local dir = H.jj_repo()
+      local s = H.screen(dir)
+      H.screen_goto(s, "⎇ main")
+      H.keys("c")
+      local l = require("rift.log").get()
+      H.ok(l and l.revs and l.revs:find("main", 1, true), "log opened on main's changes")
+      H.contains(vim.tbl_map(function(c)
+        return c.subject
+      end, l:commits()), "main-2")
+      H.log_goto(l, "main-2")
+      H.keys("c")
+      H.eq("main-2", jj(dir, "log --no-graph -r @- -T description"))
+      H.eq("f3", jj(dir, "log --no-graph -r @-- -T description"))
+    end,
+  },
 }
 
 return cases

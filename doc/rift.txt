@@ -180,6 +180,8 @@ output log.
         the remote's branch names with no commits and drops deleted ones;
         git also pulls (rebase or fast-forward only)
   d     diff your work against it
+  c     its commits you don't have, in the graph, where c cherry-picks
+        one (V c several). git: HEAD..branch · jj: ::bookmark ~ ::@
   O     the output pane; <CR> there shows a command's full output
   W     show all remote branches, by name only; again for just yours
   /     search the list (every remote branch once they show); <Esc> clears

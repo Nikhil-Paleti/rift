@@ -1283,6 +1283,42 @@ function Branches:diff()
   require("rift").open({ kind = "range", left = left, merge_base = require("rift.config").options.merge_base }, { adapter = self.adapter })
 end
 
+--- c: the branch's commits that yours doesn't have, in the commit graph, so
+--- c there cherry-picks one (V selects several). git: HEAD..branch.
+--- jj: ::branch ~ ::@.
+function Branches:pick_from()
+  local r = self:selected()
+  if not r or unfetched(r) then
+    return
+  end
+  local a = self.adapter
+  local revs
+  if a.kind == "jj" then
+    if r.kind == "local" then
+      revs = ("::%q ~ ::@"):format(r.name)
+    elseif r.kind == "remote" and r.branch and r.remote then
+      revs = ("::%q@%q ~ ::@"):format(r.branch, r.remote)
+    else
+      local id = self:ensure_id(r)
+      if not id then
+        return
+      end
+      revs = ("::%s ~ ::@"):format(id)
+    end
+  else
+    revs = "HEAD.." .. (r.kind == "local" and r.name or r.full or r.name)
+  end
+  for _, l in ipairs(require("rift.log").all()) do
+    if l.adapter.root == a.root and l.revs then
+      api.nvim_set_current_tabpage(l.tab)
+      l.revs, l.all = revs, false
+      l:refresh({ focus_head = true })
+      return l
+    end
+  end
+  return require("rift.log").open({ adapter = a, revs = revs })
+end
+
 function Branches:copy()
   local r = self:selected()
   if r then
@@ -1303,6 +1339,7 @@ Branches.actions = {
   fetch = { "fetch and pull menu", function(s) remote.fetch_menu(s.adapter) end },
   fetch_one = { "fetch just this branch (on a local one: its remote branch)", function(s) s:fetch_one() end },
   diff = { "diff your work against this branch", function(s) s:diff() end },
+  pick_from = { "its commits you don't have, to cherry-pick with c", function(s) s:pick_from() end },
   copy = { "copy the name", function(s) s:copy() end },
   undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last operation (op log)"), function(s) ops.undo(s.adapter) end },
   widen = { "show all remote branches (names only) · again: just yours", function(s) s:widen() end },
@@ -1319,7 +1356,7 @@ Branches.actions = {
 }
 
 Branches.help_groups = {
-  { "Branches", { "checkout", "edit", "new", "rename", "delete", "track", "diff", "copy" } },
+  { "Branches", { "checkout", "edit", "new", "rename", "delete", "track", "diff", "pick_from", "copy" } },
   { "Remotes", { "push", "fetch_one", "fetch", "output" } },
   { "View", { "search", "clear", "toggle", "widen", "undo", "status", "log", "shelf", "refresh", "close", "help" } },
 }
