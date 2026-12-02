@@ -17,20 +17,32 @@ function M.confirm(msg)
   return vim.fn.confirm(msg, "&Yes\n&No", 2) == 1
 end
 
---- Reload buffers changed on disk and refresh every rift window. Logs move
---- their cursor to the new HEAD / @.
+--- Reload buffers changed on disk and the rift windows in this tab (logs move
+--- their cursor to the new HEAD / @). Views in other tabs reload when
+--- you go back to them: every jj command loads the whole repo view, so in a
+--- monorepo four views reloading at once after each key made all of them slow.
 function M.refresh_all()
   pcall(vim.cmd, "checktime")
+  local here = vim.api.nvim_get_current_tabpage()
   for _, v in ipairs(require("rift.view").all()) do
     if v:valid() then
-      v:refresh()
+      if v.tab == here then
+        v:refresh()
+      else
+        v.stale = true
+      end
     end
   end
+  -- The graph and the screens reload on TabEnter already.
   for _, l in ipairs(require("rift.log").all()) do
-    l:refresh({ focus_head = true })
+    if l.tab == here then
+      l:refresh({ focus_head = true })
+    end
   end
   for _, s in ipairs(require("rift.screen").all()) do
-    s:refresh()
+    if s.tab == here then
+      s:refresh()
+    end
   end
 end
 

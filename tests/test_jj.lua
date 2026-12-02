@@ -228,4 +228,26 @@ return {
       H.not_contains(help.shelf, "stash")
     end,
   },
+  {
+    "jj: an action in status reloads the graph in another tab only when you go back to it",
+    function()
+      local dir = H.jj_repo()
+      local l = H.open_log(dir)
+      local count = 0
+      local real = l.refresh
+      l.refresh = function(self, ...)
+        count = count + 1
+        return real(self, ...)
+      end
+      vim.cmd("tabnew")
+      local v = H.status(dir)
+      H.ok(v.tab ~= l.tab, "status and the graph share a tab")
+      H.keys("n")
+      H.settle()
+      H.eq(0, count, "the graph reloaded while hidden")
+      api.nvim_set_current_tabpage(l.tab)
+      H.settle()
+      H.ok(count >= 1, "the graph didn't reload on coming back")
+    end,
+  },
 }

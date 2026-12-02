@@ -283,6 +283,7 @@ end
 function M.load(view, opts)
   opts = opts or {}
   view.gen = view.gen + 1
+  view.stale = false
   local gen = view.gen
   local keep = view.mode == "status" and view.files[view.current or 0]
   if opts.path then
@@ -768,8 +769,13 @@ local function after(view)
   end
   pcall(vim.cmd, "checktime")
   M.load(view, { keep = true })
+  -- A graph in another tab reloads when you switch to it (TabEnter), so only
+  -- the one in this tab is worth reloading now.
+  local here = vim.api.nvim_get_current_tabpage()
   for _, l in ipairs(require("rift.log").all()) do
-    l:refresh()
+    if l.tab == here then
+      l:refresh()
+    end
   end
 end
 
