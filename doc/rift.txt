@@ -57,7 +57,8 @@ Map them in `keymaps.panel` and `keymaps.diff`, or set a key to false.
 STATUS                                                        *rift-status*
 
 The panel lists Conflicts, Staged, Unstaged and Untracked (git), or the
-working copy @ and its parent @- (jj). Keys (`?` lists them):
+working copy @ and its parent @- (jj). A bar along the bottom shows the main
+keys for the window you're in. Keys (`?` lists them, in the diff too):
 
   s   git: stage the file or section     jj: squash into @-
   u   git: unstage                       jj: undo the last operation
@@ -70,6 +71,9 @@ working copy @ and its parent @- (jj). Keys (`?` lists them):
   d   git: reword HEAD                   jj: describe @
   n                                      jj: new change on top of @
   C A finish / abort an edit started from the graph
+  t   mark the file (on a section header, all its files) and move down;
+      T clears the marks. s u x (git) or s S m x (jj) then act on every
+      marked file. V over files works the same way.
   z   git: stash everything, untracked files too
   P   push menu (with fetch and pull)
   F   fetch and pull menu
@@ -120,6 +124,12 @@ commit; `<CR>` opens its diff. On a commit:
       selected commit, oldest first. A git conflict stops like a rebase
       (C finishes, A aborts); u undoes the whole pick
   b   new branch (git) / set a bookmark (jj) here
+  p   jj: pick commits in right after this one (jj duplicate
+      --insert-after): a hash (fetched first if it's missing), a bookmark
+      for its commits not on trunk or already below, or a revset.
+      git: cherry-pick onto HEAD (p on the HEAD commit)
+  n   jj: new change on top of this one
+  N   jj: new change right after this one, inside the chain
   S   jj: split it (edit it, then select lines and press S in status)
   X   jj: resolve this commit's conflicts in a new change on top
   P   the reorder plan, starting on this commit. See |rift-plan|.
@@ -179,9 +189,10 @@ output log.
   f     fetch just this branch, nothing else; on a local branch, the remote
         branch it tracks
   F     fetch menu: F fetches trunk and the branches you track (a few
-        refs, however big the remote), a fetches everything, n lists
-        the remote's branch names with no commits and drops deleted ones;
-        git also pulls (rebase or fast-forward only)
+        refs, however big the remote), a fetches everything. git: n lists
+        the remote's branch names with no commits and drops deleted ones,
+        and it pulls (rebase or fast-forward only). jj: b fetches only the
+        current bookmark; names only is W
   d     diff your work against it
   c     its commits you don't have, in the graph, where c cherry-picks
         one (V c several). git: HEAD..branch · jj: ::bookmark ~ ::@
