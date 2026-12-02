@@ -5,7 +5,8 @@
 -- A monorepo's remote can carry tens of thousands of branches, so the list
 -- starts with yours: local branches, the remote branches they track, and trunk.
 -- "Show all remote" (or W) adds every other remote branch by name only, with
--- no per-branch commit reads, and / searches whatever is loaded.
+-- no per-branch commit reads, and / searches whatever is loaded. Those rows
+-- get their date and subject a page at a time, only once they're drawn.
 local api = vim.api
 local util = require("rift.util")
 local ops = require("rift.ops")
@@ -402,6 +403,75 @@ function Branches:ensure_id(r)
   return id
 end
 
+--- Dates and subjects for names-only rows that were just drawn: one command
+--- for the page, never for every remote branch.
+local function git_dates(a, rows)
+  local refs = {}
+  for _, r in ipairs(rows) do
+    refs[#refs + 1] = r.full
+  end
+  local fmt = table.concat({ "%(refname)", "%(committerdate:relative)", "%(*committerdate:relative)", "%(subject)", "%(*subject)" }, "%1f") .. "%1e"
+  local res = a:run(vim.list_extend({ "for-each-ref", "--format=" .. fmt }, refs))
+  local out = {}
+  for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
+    rec = rec:gsub("^\n+", "")
+    local full, date, pdate, subject, psubject = unpack(vim.split(rec, SEP, { plain = true }))
+    if full and full ~= "" then
+      -- Annotated tags: the commit's date and subject, not the tag's.
+      out[full] = { date = pdate ~= "" and pdate or date, subject = (psubject and psubject ~= "") and psubject or subject }
+    end
+  end
+  return out
+end
+
+local JJ_DATES = table.concat({
+  "name",
+  'if(remote, remote, "")',
+  'if(normal_target, normal_target.commit_id(), "")',
+  'if(normal_target, normal_target.committer().timestamp().ago(), "")',
+  'if(normal_target, normal_target.description().first_line(), "")',
+}, ' ++ "\\x1f" ++ ') .. ' ++ "\\x1e"'
+
+local function jj_dates(a, rows)
+  local names, seen = {}, {}
+  for _, r in ipairs(rows) do
+    if not seen[r.branch] then
+      seen[r.branch] = true
+      names[#names + 1] = "exact:" .. r.branch
+    end
+  end
+  local res = a:run(vim.list_extend({ "bookmark", "list", "--all-remotes", "-T", JJ_DATES }, names))
+  local out = {}
+  for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
+    rec = rec:gsub("^\n+", "")
+    local name, rem, id, date, subject = unpack(vim.split(rec, SEP, { plain = true }))
+    if name and rem and rem ~= "" then
+      out[name .. "@" .. rem] = { id = id ~= "" and id or nil, date = date, subject = subject }
+    end
+  end
+  return out
+end
+
+function Branches:fill_dates(rows)
+  local a = self.adapter
+  util.spawn(function()
+    local ok, got = pcall(a.kind == "jj" and jj_dates or git_dates, a, rows)
+    got = ok and got or {}
+    for _, r in ipairs(rows) do
+      local g = got[r.full]
+      r.dated = true
+      if g then
+        r.date = util.short_ago(g.date)
+        r.subject = g.subject ~= "" and g.subject or nil
+        r.id = r.id or g.id
+      end
+    end
+    if self:valid() then
+      self:render()
+    end
+  end)
+end
+
 -- Search -------------------------------------------------------------------------------
 
 --- Every word of the query appears in the name (case-insensitive).
@@ -476,7 +546,7 @@ local function trunc(s, n)
 end
 
 local function right_of(r)
-  if r.lazy then
+  if r.lazy and not r.dated then
     return {}
   end
   local out = {}
@@ -546,7 +616,12 @@ end
 function Branches:rows(b, key, list)
   local limit = self.limit[key] or PAGE
   for i = 1, math.min(#list, limit) do
-    self:row(b, list[i])
+    local r = list[i]
+    if r.lazy and not r.dating then
+      r.dating = true
+      self.undated[#self.undated + 1] = r
+    end
+    self:row(b, r)
   end
   if #list > limit then
     b:add({ { "   " }, { "Show more", "RiftKey" }, { "  ⏎ · / searches them all", "RiftDim" } }, { kind = "more", section = key, id = "more:" .. key })
@@ -557,6 +632,7 @@ function Branches:render_list(b)
   local d = self.data
   local a = self.adapter
   self.limit = self.limit or {}
+  self.undated = {}
   local match = matcher(self.query)
   -- What each section shows: what's loaded, narrowed to the search.
   local locals = filter(d.locals, match)
@@ -619,6 +695,9 @@ function Branches:render_list(b)
     if self:section(b, "tags", "Tags", #tags) then
       self:rows(b, "tags", tags)
     end
+  end
+  if #self.undated > 0 then
+    self:fill_dates(self.undated)
   end
 end
 
