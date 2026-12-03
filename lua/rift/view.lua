@@ -526,7 +526,13 @@ function View:load(spec, opts)
       self:render()
       return
     end
-    local files, ferr = a:changed_files(resolved.left, resolved.right)
+    -- jj: one call for the files and their counts; the files come first.
+    local files, ferr, wait_stats
+    if a.changed_files_stats then
+      files, ferr, wait_stats = a:changed_files_stats(resolved.left, resolved.right)
+    else
+      files, ferr = a:changed_files(resolved.left, resolved.right)
+    end
     if gen ~= self.gen or not self:valid() then
       return
     end
@@ -558,8 +564,8 @@ function View:load(spec, opts)
     else
       self:show_empty()
     end
-    if a.stats then
-      local stats = a:stats(resolved.left, resolved.right)
+    if wait_stats or a.stats then
+      local stats = wait_stats and wait_stats() or a:stats(resolved.left, resolved.right)
       if gen ~= self.gen or not self:valid() then
         return
       end

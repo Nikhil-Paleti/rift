@@ -67,6 +67,81 @@ return {
     end,
   },
   {
+    "jj: files and line counts from one call match the two separate calls",
+    function()
+      local Jj = require("rift.vcs.jj")
+      local util = require("rift.util")
+      local dir = H.jj_repo()
+      H.sh(dir, "jj new 2>/dev/null")
+      -- A rename, a binary, a delete, a mode change, names with spaces and diff-like text.
+      H.sh(dir, "mv docs/manual.md docs/manual2.md")
+      H.sh(dir, "printf '\\000\\001bin' > b.bin && printf 'x\\n' > 'with space.txt' && chmod +x src/app.lua")
+      H.write(dir, "diff --git a", "+ plus\n- minus\ndiff --git a/x b/x\n")
+      H.write(dir, "src/util.lua", "return { a = 2 }\nlocal b = 3\n")
+      H.sh(dir, "rm README.md")
+      local a = Jj.new(dir)
+      local want, got, calls
+      local done = false
+      util.spawn(function()
+        a:snapshot()
+        local files = a:changed_files("@-", a.wc)
+        local stats = a:stats("@-", a.wc)
+        for _, f in ipairs(files) do
+          local st = stats[f.path]
+          if st then
+            f.added, f.removed, f.binary = st.added, st.removed, st.binary
+          end
+        end
+        want = files
+        local real = vim.system
+        calls = 0
+        vim.system = function(cmd, ...)
+          if cmd[1] == "jj" then
+            calls = calls + 1
+          end
+          return real(cmd, ...)
+        end
+        local ok, err = pcall(function()
+          local f2, ferr, wait_stats = a:changed_files_stats("@-", a.wc)
+          assert(f2, ferr)
+          local st2 = wait_stats()
+          for _, f in ipairs(f2) do
+            local st = st2[f.path]
+            if st then
+              f.added, f.removed, f.binary = st.added, st.removed, st.binary
+            end
+          end
+          got = f2
+        end)
+        vim.system = real
+        assert(ok, err)
+        done = true
+      end)
+      vim.wait(10000, function()
+        return done
+      end)
+      H.eq(true, done)
+      H.eq(1, calls, "one jj call")
+      H.eq(true, #want >= 6, "test setup: " .. vim.inspect(want))
+      H.eq(want, got)
+      -- An empty diff and a bad revision behave like the two calls did.
+      local empty, bad
+      done = false
+      util.spawn(function()
+        local e, _, ws = a:changed_files_stats("@-", "@-")
+        empty = { e, ws() }
+        local b, berr, bws = a:changed_files_stats("no-such-rev", "@")
+        bad = { b, berr ~= nil and berr ~= "", bws() }
+        done = true
+      end)
+      vim.wait(10000, function()
+        return done
+      end)
+      H.eq({ {}, {} }, empty)
+      H.eq({ nil, true, {} }, bad)
+    end,
+  },
+  {
     "saving the working copy side refreshes",
     function()
       local dir = H.jj_repo()

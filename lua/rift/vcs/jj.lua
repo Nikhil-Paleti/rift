@@ -167,6 +167,30 @@ function Jj:stats(left, right)
   return parse_stats(res.stdout)
 end
 
+--- The changed files and their line counts from one jj call, which prints the summary
+--- first and the patch after it. Returns the files as soon as the summary is in (nil and
+--- an error if jj failed), and `stats`, which waits for the patch and returns the counts
+--- by path, the same as Jj:stats ({} if jj failed).
+function Jj:changed_files_stats(left, right)
+  local cmd = self:cmd({ "diff", "--summary", "--git", "--context=0", "--from", left, "--to", right or self.wc })
+  local head, finish, early = util.system_split(cmd, { cwd = self.root }, "diff --git ")
+  if not early then
+    local res = finish()
+    if res.code ~= 0 then
+      return nil, util.first_line(res.stderr), function()
+        return {}
+      end
+    end
+  end
+  return parse_summary(head), nil, function()
+    local res = finish()
+    if res.code ~= 0 then
+      return {}
+    end
+    return parse_stats(res.stdout:sub(#head + 1))
+  end
+end
+
 --- Graph previews for many commits in one jj call: { [id] = { message, files, parent } }
 --- with line counts in the files. Merges are left out (their preview diffs against
 --- the first parent, which the commit's own diff doesn't).

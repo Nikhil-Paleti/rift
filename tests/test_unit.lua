@@ -155,4 +155,37 @@ return {
       end
     end,
   },
+  {
+    "system_split returns the part before the marker first, then the whole output",
+    function()
+      local util = require("rift.util")
+      local cases = {
+        -- A first part bigger than a pipe chunk, so the marker arrives in a later one.
+        { cmd = "head -c 300000 /dev/zero | tr '\\0' a; printf '\\nMARK 1\\nrest\\n'", head = 300001, early = true, code = 0 },
+        { cmd = "printf 'MARK first\\nx\\n'", head = 0, early = true, code = 0 },
+        { cmd = "printf 'no marker\\n'", head = 10, early = false, code = 0 },
+        { cmd = "printf 'x MARK\\n'; exit 3", head = 7, early = false, code = 3 },
+        { cmd = "", head = 0, early = false, code = 0 },
+        -- The marker text in the middle of a line never counts, even when a later
+        -- chunk is searched from inside the earlier one.
+        { cmd = "printf 'M xMARK a'; sleep 0.3; printf '\\nreal\\nMARK b\\n'", head = 15, early = true, code = 0 },
+        { cmd = "printf 'M x\\n'; sleep 0.3; printf 'MARK b\\n'", head = 4, early = true, code = 0 },
+        { cmd = "printf 'M x\\nMA'; sleep 0.3; printf 'RK b\\n'", head = 4, early = true, code = 0 },
+      }
+      for _, c in ipairs(cases) do
+        local got
+        local done = false
+        util.spawn(function()
+          local head, finish, early = util.system_split({ "sh", "-c", c.cmd }, {}, "MARK")
+          local res = finish()
+          got = { #head, early, res.code, res.stdout:sub(1, #head) == head }
+          done = true
+        end)
+        vim.wait(10000, function()
+          return done
+        end)
+        H.eq({ c.head, c.early, c.code, true }, got, c.cmd)
+      end
+    end,
+  },
 }

@@ -666,12 +666,18 @@ function Log:preview_at_cursor()
         if not parent then
           return {}
         end
+        if a.changed_files_stats then
+          -- jj: the files and their counts in one call.
+          local files, _, wait_stats = a:changed_files_stats(parent, c.id)
+          return { files = files or {}, stats = wait_stats() }
+        end
         return a:changed_files(parent, c.id) or {}
       end,
     })
-    entry.message, entry.files, entry.parent = res[1] or "", res[2] or {}, parent
-    if a.stats and parent and #entry.files > 0 then
-      local stats = a:stats(parent, c.id)
+    local got = res[2] or {}
+    entry.message, entry.files, entry.parent = res[1] or "", got.files or got, parent
+    if (got.stats or a.stats) and parent and #entry.files > 0 then
+      local stats = got.stats or a:stats(parent, c.id)
       for _, f in ipairs(entry.files) do
         local s = stats[f.path]
         if s then
