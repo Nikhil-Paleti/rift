@@ -7,6 +7,7 @@ local util = require("rift.util")
 local panel = require("rift.panel")
 local icons = require("rift.icons")
 local ops = require("rift.ops")
+local ui = require("rift.win")
 
 local Log = {}
 Log.__index = Log
@@ -101,33 +102,11 @@ end
 
 -- Layout ---------------------------------------------------------------------------
 
-local function scratch(name, ft)
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "hide"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = ft
-  pcall(api.nvim_buf_set_name, buf, name)
-  return buf
-end
+local scratch = ui.scratch
 
-local function set_wo(win, opts)
-  for k, v in pairs(opts) do
-    pcall(api.nvim_set_option_value, k, v, { win = win, scope = "local" })
-  end
-end
+local set_wo = ui.set_wo
 
-local WIN_OPTS = {
-  number = false,
-  relativenumber = false,
-  signcolumn = "no",
-  foldcolumn = "0",
-  statuscolumn = "",
-  wrap = false,
-  spell = false,
-  list = false,
-  winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal,WinBar:RiftNormal,WinBarNC:RiftNormal",
-}
+local WIN_OPTS = ui.LIST_OPTS
 
 function Log.new(adapter, opts)
   opts = opts or {}
@@ -151,9 +130,7 @@ function Log:create_layout()
   self.buf = scratch("rift://log/" .. self.tab, "riftlog")
   self.pbuf = scratch("rift://log/" .. self.tab .. "/commit", "riftcommit")
   api.nvim_win_set_buf(self.win, self.buf)
-  if api.nvim_buf_is_valid(initial) and api.nvim_buf_get_name(initial) == "" and not vim.bo[initial].modified then
-    pcall(api.nvim_buf_delete, initial, { force = true })
-  end
+  ui.drop_empty(initial)
   vim.cmd("rightbelow vsplit")
   self.pwin = api.nvim_get_current_win()
   api.nvim_win_set_buf(self.pwin, self.pbuf)

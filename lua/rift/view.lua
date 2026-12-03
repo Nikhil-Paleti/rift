@@ -30,11 +30,7 @@ end
 
 -- Window and buffer setup ----------------------------------------------------
 
-local function set_wo(win, opts)
-  for k, v in pairs(opts) do
-    pcall(api.nvim_set_option_value, k, v, { win = win, scope = "local" })
-  end
-end
+local set_wo = require("rift.win").set_wo
 
 local function scratch(name)
   local buf = api.nvim_create_buf(false, true)
@@ -90,9 +86,7 @@ function View:create_layout()
   self.scratch_bufs[#self.scratch_bufs + 1] = self.placeholder.right
   api.nvim_win_set_buf(left, self.placeholder.left)
   api.nvim_win_set_buf(right, self.placeholder.right)
-  if api.nvim_buf_is_valid(initial) and api.nvim_buf_get_name(initial) == "" and not vim.bo[initial].modified then
-    pcall(api.nvim_buf_delete, initial, { force = true })
-  end
+  require("rift.win").drop_empty(initial)
   self.panel_buf = scratch("rift://panel/" .. self.tab)
   self.scratch_bufs[#self.scratch_bufs + 1] = self.panel_buf
   vim.bo[self.panel_buf].filetype = "rift"
