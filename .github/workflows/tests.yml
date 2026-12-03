@@ -8,6 +8,26 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # selene's own prebuilt binary from its GitHub releases, pinned so a new
+      # release can't turn the build red by itself.
+      - name: Install selene
+        run: |
+          gh release download 0.33.0 --repo Kampfkarren/selene \
+            --pattern "selene-0.33.0-linux.zip" --dir "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/selene-0.33.0-linux.zip" -d "$RUNNER_TEMP/selene"
+          chmod +x "$RUNNER_TEMP/selene/selene"
+          echo "$RUNNER_TEMP/selene" >> "$GITHUB_PATH"
+
+      - name: Lint
+        run: selene lua plugin
+
   test:
     runs-on: ubuntu-latest
     env:

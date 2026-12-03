@@ -1213,7 +1213,7 @@ function M.badge(v, f)
   end
 end
 
-function M.winbar(v)
+function M.winbar(_v)
   local function k(key, text)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
   end

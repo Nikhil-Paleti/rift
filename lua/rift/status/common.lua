@@ -79,7 +79,7 @@ local function after(view)
   end
 end
 
-local function write_real(view, buf, lines)
+local function write_real(_view, buf, lines)
   if not require("rift.view").writable(buf) then
     util.warn(vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":t") .. " is read-only here (open in another Neovim?): nothing changed")
     return false

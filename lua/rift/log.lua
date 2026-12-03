@@ -536,9 +536,6 @@ function Log:set_winbar()
   if not api.nvim_win_is_valid(self.win) then
     return
   end
-  local function k(lhs, text)
-    return "%#RiftKey#" .. lhs .. "%#RiftDim# " .. text
-  end
   local info = self.info or {}
   local scope = info.revs and util.sl_escape(info.revs) or info.base and ("since " .. util.sl_escape(info.trunk)) or info.all and "all history" or ""
   -- The scope stays up here; the keys are in the hint bar at the bottom.
