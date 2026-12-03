@@ -1,6 +1,10 @@
 -- Shared plumbing for rift's list screens (branches, stash / op log): a tab
--- with a list on the left and a pane on the right, keys from the config, and
--- the numbered tabs that move between status, log, branches and stash.
+-- with a list and a side pane, keys from the config, and the numbered tabs
+-- that move between status, log, branches and stash.
+--
+-- A screen whose class sets `horizontal` puts the list across the top and a
+-- pane under it: the output log, with the side pane (sbuf) to its left when
+-- the window is wide enough. Otherwise the side pane is on the right.
 local api = vim.api
 local config = require("rift.config")
 local util = require("rift.util")
@@ -139,6 +143,58 @@ function Screen:valid()
     and api.nvim_win_is_valid(self.win)
 end
 
+--- Columns from which a horizontal screen shows the side pane beside the output.
+M.WIDE = 120
+
+local function bottom_height()
+  return math.max(8, math.floor(vim.o.lines * 0.38))
+end
+
+--- Horizontal screens: the output pane under the list, and the side pane to its
+--- left on a wide window. Called again when the window is resized.
+function Screen:arrange()
+  if not (self.horizontal and self:valid()) then
+    return
+  end
+  local cur = api.nvim_get_current_win()
+  if not (self.owin and api.nvim_win_is_valid(self.owin)) then
+    api.nvim_set_current_win(self.win)
+    vim.cmd("botright " .. bottom_height() .. "split")
+    self.owin = api.nvim_get_current_win()
+    api.nvim_win_set_buf(self.owin, self.obuf)
+    set_wo(self.owin, vim.tbl_extend("force", WIN_OPTS, { cursorline = false, winfixheight = true }))
+  else
+    api.nvim_win_set_height(self.owin, bottom_height())
+  end
+  local wide = vim.o.columns >= M.WIDE
+  local has = self.swin and api.nvim_win_is_valid(self.swin)
+  if wide and not has then
+    api.nvim_set_current_win(self.owin)
+    vim.cmd("leftabove vsplit")
+    self.swin = api.nvim_get_current_win()
+    api.nvim_win_set_buf(self.swin, self.sbuf)
+    set_wo(self.swin, vim.tbl_extend("force", WIN_OPTS, { cursorline = false, winfixheight = true, winfixwidth = true }))
+  elseif not wide and has then
+    self.arranging = true
+    pcall(api.nvim_win_close, self.swin, true)
+    self.arranging = false
+    self.swin = nil
+  end
+  if self.swin and api.nvim_win_is_valid(self.swin) then
+    api.nvim_win_set_width(self.swin, math.floor(vim.o.columns * 0.36))
+  end
+  if api.nvim_win_is_valid(cur) then
+    api.nvim_set_current_win(cur)
+  else
+    api.nvim_set_current_win(self.win)
+  end
+end
+
+--- Is the side pane on screen?
+function Screen:side_visible()
+  return self.swin ~= nil and api.nvim_win_is_valid(self.swin)
+end
+
 function Screen:create_layout()
   self.prev_tab = api.nvim_get_current_tabpage()
   vim.cmd("tabnew")
@@ -151,12 +207,17 @@ function Screen:create_layout()
   if api.nvim_buf_is_valid(initial) and api.nvim_buf_get_name(initial) == "" and not vim.bo[initial].modified then
     pcall(api.nvim_buf_delete, initial, { force = true })
   end
-  vim.cmd("rightbelow vsplit")
-  self.swin = api.nvim_get_current_win()
-  api.nvim_win_set_buf(self.swin, self.sbuf)
   set_wo(self.win, vim.tbl_extend("force", WIN_OPTS, { cursorline = true }))
-  set_wo(self.swin, vim.tbl_extend("force", WIN_OPTS, { cursorline = false, winfixwidth = true }))
-  api.nvim_win_set_width(self.swin, math.max(40, math.floor(vim.o.columns * 0.45)))
+  if self.horizontal then
+    self.obuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/output", "rift" .. self.kind .. "output")
+    self:arrange()
+  else
+    vim.cmd("rightbelow vsplit")
+    self.swin = api.nvim_get_current_win()
+    api.nvim_win_set_buf(self.swin, self.sbuf)
+    set_wo(self.swin, vim.tbl_extend("force", WIN_OPTS, { cursorline = false, winfixwidth = true }))
+    api.nvim_win_set_width(self.swin, math.max(40, math.floor(vim.o.columns * 0.45)))
+  end
   api.nvim_set_current_win(self.win)
   vim.t[self.tab].rift = true
   screens[self.tab] = self
@@ -203,6 +264,11 @@ function Screen:install_keys()
   for lhs, fn in pairs(self:side_keys()) do
     vim.keymap.set("n", lhs, fn, { buffer = self.sbuf, nowait = true, silent = true })
   end
+  if self.obuf then
+    for lhs, fn in pairs(self.output_keys and self:output_keys() or self:side_keys()) do
+      vim.keymap.set("n", lhs, fn, { buffer = self.obuf, nowait = true, silent = true })
+    end
+  end
 end
 
 function Screen:side_keys()
@@ -238,11 +304,29 @@ function Screen:install_autocmds()
       end
     end,
   })
+  if self.horizontal then
+    api.nvim_create_autocmd("VimResized", {
+      group = self.augroup,
+      callback = function()
+        if api.nvim_get_current_tabpage() == self.tab and self:valid() then
+          self:arrange()
+          self:on_cursor()
+        end
+      end,
+    })
+  end
   api.nvim_create_autocmd("WinClosed", {
     group = self.augroup,
     callback = function(ev)
       local win = tonumber(ev.match)
-      if (win == self.win or win == self.swin) and not self.closing then
+      if self.horizontal and win == self.swin then
+        -- The side pane beside the output can go; the list and the output stay.
+        if not self.arranging then
+          self.swin = nil
+        end
+        return
+      end
+      if (win == self.win or win == self.swin or (win and win == self.owin)) and not self.closing then
         vim.schedule(function()
           self:close()
         end)
@@ -404,6 +488,27 @@ function Screen:side_winbar(text)
   end
 end
 
+--- Write lines with marks into the output pane (horizontal screens).
+function Screen:set_output(lines, marks)
+  local buf = self.obuf
+  if not (buf and api.nvim_buf_is_valid(buf)) then
+    return
+  end
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+  api.nvim_buf_clear_namespace(buf, panel.ns, 0, -1)
+  for _, m in ipairs(marks or {}) do
+    pcall(api.nvim_buf_set_extmark, buf, panel.ns, m[1], m[2], { end_col = m[3], hl_group = m[4] })
+  end
+end
+
+function Screen:output_winbar(text)
+  if self.owin and api.nvim_win_is_valid(self.owin) then
+    vim.wo[self.owin].winbar = text
+  end
+end
+
 function Screen:toggle_section()
   local it = self:item_at()
   if it and it.section then
@@ -440,7 +545,7 @@ function Screen:cleanup()
   if self.augroup then
     pcall(api.nvim_del_augroup_by_id, self.augroup)
   end
-  for _, buf in ipairs({ self.buf, self.sbuf }) do
+  for _, buf in ipairs({ self.buf, self.sbuf, self.obuf }) do
     if buf and api.nvim_buf_is_valid(buf) then
       pcall(api.nvim_buf_delete, buf, { force = true })
     end
