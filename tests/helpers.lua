@@ -321,6 +321,8 @@ end
 --- Open the branches view (3) or the stash / op log (4) in `dir`.
 function H.screen(dir, kind)
   vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  -- Wide enough for the branches view to show the commits beside the output.
+  vim.o.columns = math.max(vim.o.columns, 160)
   vim.cmd(kind == "shelf" and "RiftStash" or "RiftBranches")
   H.settle()
   local s = require("rift.screen").get()
@@ -332,8 +334,13 @@ function H.screen_lines(s)
   return vim.api.nvim_buf_get_lines(s.buf, 0, -1, false)
 end
 
+--- The side pane's lines, then the output pane's (branches).
 function H.side_lines(s)
-  return vim.api.nvim_buf_get_lines(s.sbuf, 0, -1, false)
+  local lines = vim.api.nvim_buf_get_lines(s.sbuf, 0, -1, false)
+  if s.obuf and vim.api.nvim_buf_is_valid(s.obuf) then
+    vim.list_extend(lines, vim.api.nvim_buf_get_lines(s.obuf, 0, -1, false))
+  end
+  return lines
 end
 
 --- Put the cursor on the screen row whose text contains `text`.

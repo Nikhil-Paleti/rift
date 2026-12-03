@@ -22,6 +22,8 @@ local saved_names = require("rift.names")
 local M = {}
 
 local Branches = setmetatable({}, { __index = screen.Screen })
+-- The list across the top, the commits and the output log under it.
+Branches.horizontal = true
 Branches.__index = Branches
 Branches.kind = "branches"
 Branches.title = "branches"
@@ -1091,7 +1093,8 @@ function Branches:winbar_keys()
   return { { "⏎", "checkout" }, { "n", "new" }, { "D", "delete" }, { "P", "push" }, { "f", "fetch it" }, { "F", "fetch" }, { "/", "search" }, { "?", "keys" } }
 end
 
--- The right pane: the selected branch's latest commits, then the output log.
+-- Under the list: the selected branch's latest commits (on a wide window) beside
+-- the output log.
 
 local function side_line(lines, marks, chunks)
   local text, col = {}, 0
@@ -1135,6 +1138,10 @@ function Branches:commits_of(r)
 end
 
 function Branches:render_side()
+  self:render_output()
+  if not self:side_visible() then
+    return
+  end
   local it = self:item_at()
   local r = it and it.kind == "ref" and it.ref or nil
   local gen = self.gen
@@ -1143,54 +1150,69 @@ function Branches:render_side()
     if gen ~= self.gen or not self:valid() then
       return
     end
-    local lines, marks, map = {}, {}, {}
+    local lines, marks = {}, {}
     if r then
-      side_line(lines, marks, { { " " }, { r.name, "RiftStrong" } })
       if r.unfetched then
-        side_line(lines, marks, { { "   " }, { "not fetched yet · f fetches it", "RiftDim" } })
+        side_line(lines, marks, { { "  " }, { "not fetched yet · f fetches it", "RiftDim" } })
       elseif r.behind_origin then
-        side_line(lines, marks, { { "   " }, { "↓", "RiftRemoved" }, { " " .. r.remote .. " has newer commits · f fetches them", "RiftDim" } })
+        side_line(lines, marks, { { "  " }, { "↓", "RiftRemoved" }, { " " .. r.remote .. " has newer commits · f fetches them", "RiftDim" } })
       end
       for _, c in ipairs(commits) do
-        side_line(lines, marks, { { "   " }, { c.short, "RiftHash" }, { " " }, { c.subject ~= "" and c.subject or "(no description)", c.subject ~= "" and "RiftFile" or "RiftDim" } })
+        side_line(lines, marks, { { "  " }, { c.short, "RiftHash" }, { " " }, { c.subject ~= "" and c.subject or "(no description)", c.subject ~= "" and "RiftFile" or "RiftDim" } })
       end
-      lines[#lines + 1] = ""
+    else
+      side_line(lines, marks, { { "  " }, { "pick a branch to see its latest commits", "RiftDim" } })
     end
-    side_line(lines, marks, { { " " }, { "Output", "RiftHelpSection" } })
-    local list = output.list(self.adapter.root)
-    if #list == 0 then
-      side_line(lines, marks, { { "   " }, { "push, fetch and pull results land here", "RiftDim" } })
-    end
-    for i = #list, 1, -1 do
-      local e = list[i]
-      local mark = e.running and { output.spinner(), "RiftAccent" } or e.ok and { "✓", "RiftAdded" } or { "✗", "RiftRemoved" }
-      local chunks = { { " " }, { e.time, "RiftDim" }, { " " }, mark, { " " }, { e.label, "RiftFile" } }
-      if e.note then
-        chunks[#chunks + 1] = { " · " .. e.note, "RiftDim" }
-      elseif e.running then
-        chunks[#chunks + 1] = { " · running", "RiftDim" }
-      end
-      local took = output.elapsed(e)
-      if took then
-        chunks[#chunks + 1] = { " · " .. took, "RiftDim" }
-      end
-      side_line(lines, marks, chunks)
-      map[#lines] = e
-      -- The command itself, under its result.
-      side_line(lines, marks, { { "         " }, { "$ " .. e.cmd, "RiftDim" } })
-      map[#lines] = e
-    end
-    self.side_map = map
     self:set_side(lines, marks)
-    local running = output.running(self.adapter.root)
-    self:side_winbar("%#RiftWinbarRev# output %#RiftWinbarSep#│ %#RiftWinbarPath#" .. (running and (output.spinner() .. " " .. util.sl_escape(running.label)) or "") .. "%=%#RiftKey#⏎%#RiftDim# full output ")
+    local name = r and util.sl_escape(r.name) or "commits"
+    self:side_winbar("%#RiftWinbarRev# " .. name .. " %#RiftWinbarSep#│ %#RiftWinbarPath#latest commits")
   end)
 end
 
-function Branches:side_keys()
+--- The output pane under the list: every push, fetch and pull, newest first.
+function Branches:render_output()
+  if not self:valid() then
+    return
+  end
+  local lines, marks, map = {}, {}, {}
+  local list = output.list(self.adapter.root)
+  if #list == 0 then
+    side_line(lines, marks, { { "  " }, { "push, fetch and pull results land here", "RiftDim" } })
+  end
+  for i = #list, 1, -1 do
+    local e = list[i]
+    local mark = e.running and { output.spinner(), "RiftAccent" } or e.ok and { "✓", "RiftAdded" } or { "✗", "RiftRemoved" }
+    local chunks = { { "  " }, { e.time, "RiftDim" }, { " " }, mark, { " " }, { e.label, "RiftFile" } }
+    if e.note then
+      chunks[#chunks + 1] = { " · " .. e.note, "RiftDim" }
+    elseif e.running then
+      chunks[#chunks + 1] = { " · running", "RiftDim" }
+    end
+    local took = output.elapsed(e)
+    if took then
+      chunks[#chunks + 1] = { " · " .. took, "RiftDim" }
+    end
+    side_line(lines, marks, chunks)
+    map[#lines] = e
+    -- The command itself, under its result.
+    side_line(lines, marks, { { "         " }, { "$ " .. e.cmd, "RiftDim" } })
+    map[#lines] = e
+  end
+  self.out_map = map
+  self:set_output(lines, marks)
+  local running = output.running(self.adapter.root)
+  local now = ""
+  if running then
+    local took = output.elapsed(running)
+    now = "%#RiftAccent#" .. output.spinner() .. " %#RiftWinbarPath#" .. util.sl_escape(running.label) .. (took and (" · " .. took) or "")
+  end
+  self:output_winbar("%#RiftWinbarRev# output %#RiftWinbarSep#│ " .. now .. "%=%#RiftKey#⏎%#RiftDim# full output  %#RiftKey#O%#RiftDim# go here ")
+end
+
+function Branches:output_keys()
   local keys = screen.Screen.side_keys(self)
   keys["<CR>"] = function()
-    local e = self.side_map and self.side_map[api.nvim_win_get_cursor(self.swin)[1]]
+    local e = self.out_map and self.out_map[api.nvim_win_get_cursor(self.owin)[1]]
     if e then
       output.show(e)
     end
@@ -1674,7 +1696,7 @@ Branches.actions = {
   search = { "search branches (all remote ones too once shown)", function(s) s:search() end },
   clear = { "clear the search", function(s) s:clear_search() end },
   toggle = { "fold the section", function(s) s:toggle_section() end },
-  output = { "go to the output log", function(s) if api.nvim_win_is_valid(s.swin) then api.nvim_set_current_win(s.swin) end end },
+  output = { "go to the output log", function(s) if s.owin and api.nvim_win_is_valid(s.owin) then api.nvim_set_current_win(s.owin) end end },
   status = { "status view", function(s) screen.go("status", s.adapter) end },
   log = { "commit graph", function(s) screen.go("log", s.adapter) end },
   shelf = { util.shelf_name, function(s) screen.go("shelf", s.adapter) end },
@@ -1698,9 +1720,13 @@ function M.open(opts)
   end
   local s = screen.new(Branches, a)
   s:create_layout()
-  s.unsubscribe = output.subscribe(function(root)
+  s.unsubscribe = output.subscribe(function(root, what)
     if root == a.root and s:valid() then
-      s:on_cursor()
+      if what == "tick" then
+        s:render_output()
+      else
+        s:on_cursor()
+      end
     end
   end)
   s:render()

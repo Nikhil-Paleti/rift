@@ -1,7 +1,7 @@
 -- The output log: every push, fetch and pull rift runs, newest first, with a
 -- one-line result. Commands run in the background (a spinner shows while they
 -- do), so a slow fetch in a big repo never freezes the editor. The branches
--- view shows the log on its right; elsewhere a result arrives as a notification.
+-- view shows the log under its list; elsewhere a result arrives as a notification.
 local api = vim.api
 local util = require("rift.util")
 

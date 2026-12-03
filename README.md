@@ -183,8 +183,9 @@ In the branches view (`:RiftBranches` or `3`):
 | `/` | search the list; once all remote branches show, every one of them; `<Esc>` clears | same |
 | `u` `y` `<Tab>` | undo, copy the name, fold a section | same |
 
-The right pane shows the selected branch's latest commits and, under them, the
-output log: one line per push, fetch or pull with a spinner while it runs and
+The list runs across the top. Under it is the output log, with the selected
+branch's latest commits to its left when the window is 120 columns or wider
+(`O` jumps to the log). The output log has one line per push, fetch or pull with a spinner while it runs and
 a short result (`updated`, `rejected, fetch first`, `3 refs updated`), how long
 it took, and under it the command that ran (`$ jj git fetch -b exact:develop
 --remote exact:origin`). `<CR>` shows the full output, headed by the exact command
