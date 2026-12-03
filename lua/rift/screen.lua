@@ -9,6 +9,7 @@ local api = vim.api
 local config = require("rift.config")
 local util = require("rift.util")
 local panel = require("rift.panel")
+local ui = require("rift.win")
 
 local M = {}
 local screens = {} ---@type table<integer, table> tabpage -> screen
@@ -99,34 +100,12 @@ end
 
 -- Layout ---------------------------------------------------------------------------
 
-local function scratch(name, ft)
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "hide"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = ft
-  pcall(api.nvim_buf_set_name, buf, name)
-  return buf
-end
+local scratch = ui.scratch
 M.scratch = scratch
 
-local function set_wo(win, opts)
-  for k, v in pairs(opts) do
-    pcall(api.nvim_set_option_value, k, v, { win = win, scope = "local" })
-  end
-end
+local set_wo = ui.set_wo
 
-local WIN_OPTS = {
-  number = false,
-  relativenumber = false,
-  signcolumn = "no",
-  foldcolumn = "0",
-  statuscolumn = "",
-  wrap = false,
-  spell = false,
-  list = false,
-  winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal,WinBar:RiftNormal,WinBarNC:RiftNormal",
-}
+local WIN_OPTS = ui.LIST_OPTS
 
 --- A new screen. `class` supplies kind, actions, help_groups, load, render_list,
 --- render_side and winbar_keys.
@@ -204,9 +183,7 @@ function Screen:create_layout()
   self.buf = scratch("rift://" .. self.kind .. "/" .. self.tab, "rift" .. self.kind)
   self.sbuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/side", self.side_ft or "rift" .. self.kind .. "side")
   api.nvim_win_set_buf(self.win, self.buf)
-  if api.nvim_buf_is_valid(initial) and api.nvim_buf_get_name(initial) == "" and not vim.bo[initial].modified then
-    pcall(api.nvim_buf_delete, initial, { force = true })
-  end
+  ui.drop_empty(initial)
   set_wo(self.win, vim.tbl_extend("force", WIN_OPTS, { cursorline = true }))
   if self.horizontal then
     self.obuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/output", "rift" .. self.kind .. "output")
