@@ -759,7 +759,41 @@ local function pad(text, width)
   return text .. string.rep(" ", math.max(0, width - vim.fn.strdisplaywidth(text)))
 end
 
---- A bookmark's sync with its remote, short: origin ✓ / origin ↑1 / origin ↓2 / local only.
+--- Cut the middle out of a long name so its start and end both show:
+--- "nikhil/PLAT-482…streaming-api".
+local function mid(s, n)
+  local len = vim.fn.strchars(s)
+  if len <= n then
+    return s
+  end
+  local keep = n - 1
+  local head = math.ceil(keep / 2)
+  return vim.fn.strcharpart(s, 0, head) .. "…" .. vim.fn.strcharpart(s, len - (keep - head))
+end
+
+--- 77214 -> "77,214".
+local function thousands(n)
+  local s = tostring(n)
+  local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  return (out:gsub("^,", ""))
+end
+
+--- The name a row shows: a remote bookmark under "On <remote>" drops "@<remote>".
+local function shown_name(r)
+  if r.kind == "remote" and r.remote then
+    local short = r.name:match("^(.*)@" .. vim.pesc(r.remote) .. "$")
+    if short and short ~= "" then
+      return short
+    end
+  end
+  return r.name
+end
+
+-- The sync column is this wide at least, so the columns after it line up.
+local SYNC_W = 7
+
+--- A bookmark's sync with its remote, short: ✓ / ↑1 / ↓2 / ↑1 ↓2 / local. The
+--- remote is named only when it isn't origin.
 local function jj_sync(r)
   if r.kind == "remote" then
     -- Lighter when not fetched; ↓ when origin has moved on since you fetched it.
@@ -768,10 +802,10 @@ local function jj_sync(r)
   if r.conflict then
     return { { "conflict", "RiftStatusX" } }
   elseif not r.present then
-    return { { "deleted · P pushes it", "RiftDim" } }
+    return { { "deleted", "RiftDim" } }
   elseif r.upstream then
     local rem = r.upstream:match("@([^@]+)$") or "origin"
-    local out = { { rem .. " ", "RiftDim" } }
+    local out = rem ~= "origin" and { { rem .. " ", "RiftDim" } } or {}
     if (r.ahead or 0) == 0 and (r.behind or 0) == 0 then
       out[#out + 1] = { "✓", "RiftAdded" }
     end
@@ -779,14 +813,13 @@ local function jj_sync(r)
       out[#out + 1] = { "↑" .. r.ahead, "RiftAdded" }
     end
     if (r.behind or 0) > 0 then
-      out[#out + 1] = { "↓" .. r.behind, "RiftRemoved" }
+      out[#out + 1] = { ((r.ahead or 0) > 0 and " " or "") .. "↓" .. r.behind, "RiftRemoved" }
     end
     return out
   elseif r.untracked_remote then
-    local rem = r.untracked_remote:match("@([^@]+)$") or "origin"
-    return { { rem .. ", not tracked", "RiftDim" } }
+    return { { "untracked", "RiftDim" } }
   end
-  return { { "local only", "RiftDim" } }
+  return { { "local", "RiftDim" } }
 end
 
 local function width_of(chunks)
@@ -813,7 +846,7 @@ function Branches:jj_row(b, r)
   local chunks = { r.head and { "▎", "RiftAccent" } or { " " } }
   local icon = r.kind == "local" and "⎇" or "⇡"
   local name_hl = r.head and "RiftStrong" or r.unfetched and "RiftUnfetched" or "RiftRev"
-  vim.list_extend(chunks, { { icon .. " ", r.unfetched and "RiftUnfetched" or "RiftKey" }, { pad(r.name, self.name_w or 0), name_hl }, { "  " } })
+  vim.list_extend(chunks, { { icon .. " ", r.unfetched and "RiftUnfetched" or "RiftKey" }, { pad(mid(shown_name(r), self.name_w or 24), self.name_w or 0), name_hl }, { "  " } })
   local sync = jj_sync(r)
   vim.list_extend(chunks, sync)
   chunks[#chunks + 1] = { string.rep(" ", math.max(0, (self.sync_w or 0) - width_of(sync))) .. "  " }
@@ -951,20 +984,19 @@ function Branches:render_list(b)
   end
   local any = false -- a section is above, so the next one gets a blank line
   if a.kind == "jj" then
-    -- Column widths for the rows: the longest name and sync text shown.
-    self.name_w, self.sync_w = 0, 0
+    -- Column widths for the rows: the longest name shown, up to 30% of the
+    -- window (longer ones lose their middle), and the sync text.
+    local width = api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80
+    local cap = math.max(24, math.floor(width * 0.30))
+    self.name_w, self.sync_w = 0, SYNC_W
     -- Tens of thousands of remote names: a name no longer in bytes than the widest
     -- so far can't be wider, so only the others are measured.
     local function measure(list)
       for _, r in ipairs(list) do
-        if #r.name > self.name_w and self.name_w < 36 then
-          self.name_w = math.min(36, math.max(self.name_w, vim.fn.strdisplaywidth(r.name)))
+        if #r.name > self.name_w and self.name_w < cap then
+          self.name_w = math.min(cap, math.max(self.name_w, vim.fn.strdisplaywidth(shown_name(r))))
         end
-        if r.kind == "remote" then
-          if r.behind_origin and self.sync_w < 1 then
-            self.sync_w = 1 -- a remote row's sync is "↓" or nothing
-          end
-        else
+        if r.kind ~= "remote" then -- a remote row's sync is "↓" or nothing
           self.sync_w = math.max(self.sync_w, width_of(jj_sync(r)))
         end
       end
@@ -1003,7 +1035,14 @@ function Branches:render_list(b)
         end
         any = true
         local key = "untracked:" .. g.name
-        if self:section(b, key, "On " .. g.name, #theirs, nil, "f fetches · t makes it yours · W refreshes the names") then
+        local fetched = 0
+        for _, r in ipairs(theirs) do
+          if not r.unfetched then
+            fetched = fetched + 1
+          end
+        end
+        local count = thousands(#theirs) .. ((fetched > 0 and fetched < #theirs) and (" · " .. thousands(fetched) .. " fetched") or "")
+        if self:section(b, key, "On " .. g.name, count, nil, "f fetches · t makes it yours · W refreshes the names") then
           self:rows(b, key, theirs)
         end
       end
