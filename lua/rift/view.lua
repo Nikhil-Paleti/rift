@@ -1262,9 +1262,7 @@ end
 function View:copy_path()
   local path = self:current_path()
   if path then
-    vim.fn.setreg('"', path)
-    pcall(vim.fn.setreg, "+", path)
-    util.notify("copied " .. path)
+    util.copy(path)
   end
 end
 

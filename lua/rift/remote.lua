@@ -45,10 +45,12 @@ function M.remotes(a)
   return out
 end
 
+--- git's %(upstream:track,nobracket) ("ahead 2, behind 1", "gone") -> ahead, behind, gone.
 local function parse_track(t)
   t = t or ""
   return tonumber(t:match("ahead (%d+)")) or 0, tonumber(t:match("behind (%d+)")) or 0, t == "gone"
 end
+M.parse_track = parse_track
 
 --- A git branch with its upstream. name nil: the checked-out branch (nil when detached).
 function M.git_branch(a, name)

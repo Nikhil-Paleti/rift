@@ -42,9 +42,7 @@ local function join(older, newer)
   return older .. "\n\n" .. newer
 end
 
-local function fail(what, res)
-  util.warn(what .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^Error: ", ""):gsub("^fatal: ", ""))
-end
+local fail = util.fail
 
 --- The commits a plan covers, newest first, and the base below them.
 --- Only a straight line of rewritable commits qualifies.

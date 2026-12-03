@@ -39,10 +39,7 @@ end
 
 -- Data ---------------------------------------------------------------------------------
 
-local function parse_track(t)
-  t = t or ""
-  return tonumber(t:match("ahead (%d+)")) or 0, tonumber(t:match("behind (%d+)")) or 0, t == "gone"
-end
+local parse_track = remote.parse_track
 
 local GIT_FMT = table.concat({
   "%(refname)",
@@ -1244,7 +1241,7 @@ local function unfetched(r)
 end
 
 local function fail(what, res)
-  require("rift.editor").fail(what, res)
+  util.fail(what, res)
   return false
 end
 

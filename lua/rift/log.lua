@@ -890,9 +890,7 @@ function Log:copy()
     return
   end
   local id = self.adapter.kind == "jj" and c.short or c.id
-  vim.fn.setreg('"', id)
-  pcall(vim.fn.setreg, "+", id)
-  util.notify("copied " .. id)
+  util.copy(id)
 end
 
 function Log:jump(dir)
