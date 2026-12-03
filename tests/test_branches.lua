@@ -90,7 +90,7 @@ local cases = {
       H.eq("feature", s:item_at().ref.name)
       local side = H.side_lines(s)
       H.contains(side, "f3")
-      H.contains(side, "Output")
+      H.contains(side, "push, fetch and pull results land here")
     end,
   },
   {
@@ -861,11 +861,13 @@ local cases = {
       local side = table.concat(H.side_lines(s), "\n")
       H.contains(side, "$ jj git fetch -b exact:feature --remote exact:origin")
       H.ok(side:find("✓ fetch feature@origin · [^\n]* · %d+%.%ds"), "the result line ends with the time:\n" .. side)
-      -- ⏎ on the command line opens the full output, headed by what really ran.
-      vim.api.nvim_set_current_win(s.swin)
-      for lnum, l in ipairs(H.side_lines(s)) do
+      -- O goes to the output pane, and ⏎ on the command line opens the full
+      -- output, headed by what really ran.
+      H.keys("O")
+      H.eq(s.owin, vim.api.nvim_get_current_win())
+      for lnum, l in ipairs(vim.api.nvim_buf_get_lines(s.obuf, 0, -1, false)) do
         if l:find("$ jj git fetch", 1, true) then
-          vim.api.nvim_win_set_cursor(s.swin, { lnum, 0 })
+          vim.api.nvim_win_set_cursor(s.owin, { lnum, 0 })
         end
       end
       H.keys("<CR>")
@@ -1024,6 +1026,42 @@ local cases = {
       H.keys("c")
       H.eq("main-2", jj(dir, "log --no-graph -r @- -T description"))
       H.eq("f3", jj(dir, "log --no-graph -r @-- -T description"))
+    end,
+  },
+  {
+    "the list runs across the top, with the commits beside the output under it on a wide window and the output alone on a narrow one",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      local pos = api.nvim_win_get_position
+      H.ok(s.owin and api.nvim_win_is_valid(s.owin), "there is an output pane")
+      H.ok(s:side_visible(), "a wide window shows the commits")
+      H.ok(pos(s.owin)[1] > pos(s.win)[1], "the output sits under the list")
+      H.eq(pos(s.swin)[1], pos(s.owin)[1])
+      H.ok(pos(s.swin)[2] < pos(s.owin)[2], "the commits sit left of the output")
+      H.eq(vim.o.columns, api.nvim_win_get_width(s.win))
+      H.ok(vim.wo[s.owin].winbar:find("output", 1, true), "the output pane says what it is")
+      H.ok(vim.wo[s.swin].winbar:find("latest commits", 1, true), "the commits pane says what it is")
+      H.contains(api.nvim_buf_get_lines(s.sbuf, 0, -1, false), "f3")
+      -- A narrow window drops the commits and keeps the output.
+      vim.o.columns = 100
+      vim.cmd("doautocmd VimResized")
+      H.settle()
+      H.ok(s:valid(), "the view stays open")
+      H.ok(not s:side_visible(), "no commits on a narrow window")
+      H.ok(api.nvim_win_is_valid(s.owin), "the output stays")
+      H.eq(vim.o.columns, api.nvim_win_get_width(s.owin))
+      -- Wide again brings the commits back.
+      vim.o.columns = 160
+      vim.cmd("doautocmd VimResized")
+      H.settle()
+      H.ok(s:side_visible(), "the commits come back")
+      H.contains(api.nvim_buf_get_lines(s.sbuf, 0, -1, false), "f3")
+      -- Closing the commits pane yourself leaves the view open.
+      api.nvim_win_close(s.swin, true)
+      H.settle()
+      H.ok(s:valid(), "the view stays open without the commits")
+      H.eq(s.win, api.nvim_get_current_win())
     end,
   },
 }

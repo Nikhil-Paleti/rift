@@ -173,8 +173,9 @@ track and trunk. Other remote branches load only on "Show all remote" (or
 fast. Branches the last names refresh (F then n) saw on the remote but whose
 commits aren't here yet are listed too, in a lighter color (RiftUnfetched);
 f fetches one. A fetched remote branch gets ↓ after it when that refresh saw
-the remote at a commit you don't have yet. The right pane shows the selected branch's latest commits and the
-output log: each result, how long it took and the command that ran. <CR> on
+the remote at a commit you don't have yet. Under the list is the output log,
+with the selected branch's latest commits to its left on a window 120 columns
+or wider (O goes to the log). The log shows each result, how long it took and the command that ran. <CR> on
 one shows its full output, headed by the exact command line rift ran.
 
   <CR>  git: switch to it (asks to carry clashing changes over with a stash)
