@@ -7,10 +7,17 @@ local util = require("rift.util")
 local panel = require("rift.panel")
 local icons = require("rift.icons")
 local ops = require("rift.ops")
-local ui = require("rift.win")
 
-local Log = {}
+local Screen = require("rift.screen").Screen
+
+-- The graph is a screen (rift.screen) with the commit graph as its list and the
+-- commit under the cursor in the side pane, and its own registry of open graphs.
+local Log = setmetatable({}, { __index = Screen })
 Log.__index = Log
+Log.kind = "log"
+Log.side_name = "commit"
+Log.side_ft = "riftcommit"
+Log.side_width = 0.42
 
 local M = {}
 local logs = {} ---@type table<integer, table> tabpage -> log
@@ -74,6 +81,8 @@ M.actions = {
   help = { "this help", function(l) l:help() end },
 }
 
+Log.actions = M.actions
+
 -- Actions that also work on a visual selection of commits.
 local VISUAL = {
   cherry_pick = function(l, cs)
@@ -102,50 +111,13 @@ end
 
 -- Layout ---------------------------------------------------------------------------
 
-local scratch = ui.scratch
-
-local set_wo = ui.set_wo
-
-local WIN_OPTS = ui.LIST_OPTS
+function Log:registry()
+  return logs
+end
 
 function Log.new(adapter, opts)
   opts = opts or {}
   return setmetatable({ adapter = adapter, revs = opts.revs, all = false, gen = 0, rows = {}, cache = {}, line_map = {} }, Log)
-end
-
-function Log:valid()
-  return not self.cleaned
-    and self.tab ~= nil
-    and api.nvim_tabpage_is_valid(self.tab)
-    and self.win ~= nil
-    and api.nvim_win_is_valid(self.win)
-end
-
-function Log:create_layout()
-  self.prev_tab = api.nvim_get_current_tabpage()
-  vim.cmd("tabnew")
-  self.tab = api.nvim_get_current_tabpage()
-  local initial = api.nvim_get_current_buf()
-  self.win = api.nvim_get_current_win()
-  self.buf = scratch("rift://log/" .. self.tab, "riftlog")
-  self.pbuf = scratch("rift://log/" .. self.tab .. "/commit", "riftcommit")
-  api.nvim_win_set_buf(self.win, self.buf)
-  ui.drop_empty(initial)
-  vim.cmd("rightbelow vsplit")
-  self.pwin = api.nvim_get_current_win()
-  api.nvim_win_set_buf(self.pwin, self.pbuf)
-  set_wo(self.win, vim.tbl_extend("force", WIN_OPTS, { cursorline = true }))
-  set_wo(self.pwin, vim.tbl_extend("force", WIN_OPTS, { cursorline = false, winfixwidth = true }))
-  api.nvim_win_set_width(self.pwin, math.max(40, math.floor(vim.o.columns * 0.42)))
-  api.nvim_set_current_win(self.win)
-  vim.t[self.tab].rift = true
-  logs[self.tab] = self
-  self:install_keys()
-  self:install_autocmds()
-  local hintbar = require("rift.hintbar")
-  hintbar.attach(self.tab, function()
-    return hintbar.format(self:hint_keys())
-  end)
 end
 
 --- The hint bar's keys, ? first so a narrow bar keeps it.
@@ -164,22 +136,21 @@ function Log:hint_keys()
 end
 
 function Log:install_keys()
+  Screen.install_keys(self)
   for lhs, action in pairs(config.options.keymaps.log or {}) do
-    if action then
-      vim.keymap.set("n", lhs, function()
-        M.run(action)
-      end, { buffer = self.buf, nowait = true, silent = true, desc = "rift log: " .. action })
-      if VISUAL[action] then
-        vim.keymap.set("x", lhs, function()
-          local from, to = vim.fn.line("v"), vim.fn.line(".")
-          api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
-          VISUAL[action](self, self:commits_between(math.min(from, to), math.max(from, to)))
-        end, { buffer = self.buf, nowait = true, silent = true, desc = "rift log: " .. action .. " the selected commits" })
-      end
+    if action and VISUAL[action] then
+      vim.keymap.set("x", lhs, function()
+        local from, to = vim.fn.line("v"), vim.fn.line(".")
+        api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+        VISUAL[action](self, self:commits_between(math.min(from, to), math.max(from, to)))
+      end, { buffer = self.buf, nowait = true, silent = true, desc = "rift log: " .. action .. " the selected commits" })
     end
   end
-  -- The commit pane: <CR> on a file opens the diff there.
-  local pmaps = {
+end
+
+--- The commit pane: <CR> on a file opens the diff there.
+function Log:side_keys()
+  return {
     ["<CR>"] = function()
       self:open_preview_file()
     end,
@@ -190,45 +161,11 @@ function Log:install_keys()
       self:help()
     end,
   }
-  for lhs, fn in pairs(pmaps) do
-    vim.keymap.set("n", lhs, fn, { buffer = self.pbuf, nowait = true, silent = true })
-  end
 end
 
-function Log:install_autocmds()
-  self.augroup = api.nvim_create_augroup("rift_log_" .. self.tab, { clear = true })
-  local preview = util.debounce(40, function()
-    if self:valid() then
-      self:preview_at_cursor()
-    end
-  end)
-  api.nvim_create_autocmd("CursorMoved", {
-    group = self.augroup,
-    buffer = self.buf,
-    callback = function()
-      preview()
-    end,
-  })
-  -- Coming back from a diff tab (or from anywhere): pick up new commits.
-  api.nvim_create_autocmd("TabEnter", {
-    group = self.augroup,
-    callback = function()
-      if api.nvim_get_current_tabpage() == self.tab and self:valid() then
-        self:refresh()
-      end
-    end,
-  })
-  api.nvim_create_autocmd("WinClosed", {
-    group = self.augroup,
-    callback = function(ev)
-      local win = tonumber(ev.match)
-      if (win == self.win or win == self.pwin) and not self.closing then
-        vim.schedule(function()
-          self:close()
-        end)
-      end
-    end,
-  })
+-- The list's CursorMoved (debounced, in Screen:install_autocmds) previews the commit.
+function Log:on_cursor()
+  self:preview_at_cursor()
 end
 
 -- Data ----------------------------------------------------------------------------------
@@ -670,13 +607,13 @@ function Log:preview_at_cursor()
 end
 
 function Log:render_preview(c)
-  if not (self.pbuf and api.nvim_buf_is_valid(self.pbuf)) then
+  if not (self.sbuf and api.nvim_buf_is_valid(self.sbuf)) then
     return
   end
   local a = self.adapter
   local b = panel.builder()
   if not c then
-    panel.write(self.pbuf, b, ns)
+    panel.write(self.sbuf, b, ns)
     return
   end
   local entry = self.cache[c.id]
@@ -700,7 +637,7 @@ function Log:render_preview(c)
     b:add({ { " " }, { c.subject or "(no description)", "RiftStrong" } })
     b:blank()
     b:add({ { " " }, { "Loading…", "RiftDim" } })
-    panel.write(self.pbuf, b, ns)
+    panel.write(self.sbuf, b, ns)
     return
   end
   local msg = util.lines(entry.message)
@@ -744,10 +681,10 @@ function Log:render_preview(c)
     end
     b:add(chunks, { kind = "file", path = f.path }, { right = panel.counts(f) })
   end
-  panel.write(self.pbuf, b, ns)
+  panel.write(self.sbuf, b, ns)
   self.preview_map = b.map
-  if api.nvim_win_is_valid(self.pwin) then
-    vim.wo[self.pwin].winbar = "%#RiftWinbarRev# "
+  if api.nvim_win_is_valid(self.swin) then
+    vim.wo[self.swin].winbar = "%#RiftWinbarRev# "
       .. util.sl_escape(c.short)
       .. "%#RiftWinbarSep# │ %#RiftWinbarPath#"
       .. util.sl_escape(c.subject or "(no description)")
@@ -789,7 +726,7 @@ function Log:open_diff(c, path)
 end
 
 function Log:open_preview_file()
-  local lnum = api.nvim_win_get_cursor(self.pwin)[1]
+  local lnum = api.nvim_win_get_cursor(self.swin)[1]
   local item = self.preview_map and self.preview_map[lnum]
   local c = self.previewing and self:commit_by_id(self.previewing)
   if c then
@@ -1009,40 +946,6 @@ function Log:help()
     describe = describe,
     extra = { { "⏎ (right)", "open the file's diff from the commit pane" } },
   })
-end
-
-function Log:cleanup()
-  if self.cleaned then
-    return
-  end
-  self.cleaned = true
-  self.gen = self.gen + 1
-  if self.augroup then
-    pcall(api.nvim_del_augroup_by_id, self.augroup)
-  end
-  for _, buf in ipairs({ self.buf, self.pbuf }) do
-    if buf and api.nvim_buf_is_valid(buf) then
-      pcall(api.nvim_buf_delete, buf, { force = true })
-    end
-  end
-  logs[self.tab] = nil
-end
-
-function Log:close()
-  if self.closing or self.cleaned then
-    return
-  end
-  self.closing = true
-  if self.tab and api.nvim_tabpage_is_valid(self.tab) then
-    if #api.nvim_list_tabpages() == 1 then
-      vim.cmd("tabnew")
-    end
-    pcall(vim.cmd, api.nvim_tabpage_get_number(self.tab) .. "tabclose!")
-  end
-  self:cleanup()
-  if self.prev_tab and api.nvim_tabpage_is_valid(self.prev_tab) then
-    pcall(api.nvim_set_current_tabpage, self.prev_tab)
-  end
 end
 
 -- Public -------------------------------------------------------------------------------------------

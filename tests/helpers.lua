@@ -268,7 +268,7 @@ function H.log_lines(l)
 end
 
 function H.preview_lines(l)
-  return vim.api.nvim_buf_get_lines((l or require("rift.log").get()).pbuf, 0, -1, false)
+  return vim.api.nvim_buf_get_lines((l or require("rift.log").get()).sbuf, 0, -1, false)
 end
 
 --- Put the log cursor on the commit row whose subject is `subject`.

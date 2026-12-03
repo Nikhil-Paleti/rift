@@ -135,10 +135,10 @@ local cases = {
       git(dir, "add -A && git commit -qm two-files")
       local l = H.open_log(dir)
       H.log_goto(l, "two-files")
-      api.nvim_set_current_win(l.pwin)
+      api.nvim_set_current_win(l.swin)
       for i, line in ipairs(H.preview_lines(l)) do
         if line:find("extra.lua", 1, true) then
-          api.nvim_win_set_cursor(l.pwin, { i, 0 })
+          api.nvim_win_set_cursor(l.swin, { i, 0 })
         end
       end
       H.keys("<CR>")
