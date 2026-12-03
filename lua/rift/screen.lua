@@ -108,10 +108,17 @@ local set_wo = ui.set_wo
 local WIN_OPTS = ui.LIST_OPTS
 
 --- A new screen. `class` supplies kind, actions, help_groups, load, render_list,
---- render_side and winbar_keys.
+--- render_side and winbar_keys. It may also set side_name, side_ft and side_width
+--- (a fraction of the columns) for the side pane.
 function M.new(class, adapter, opts)
   local s = setmetatable({ adapter = adapter, gen = 0, line_map = {}, collapsed = {}, opts = opts or {} }, class)
   return s
+end
+
+--- The table of open screens of this class, by tabpage. The graph (rift.log) keeps
+--- its own, so it's not among M.all().
+function Screen:registry()
+  return screens
 end
 
 function Screen:valid()
@@ -181,7 +188,7 @@ function Screen:create_layout()
   local initial = api.nvim_get_current_buf()
   self.win = api.nvim_get_current_win()
   self.buf = scratch("rift://" .. self.kind .. "/" .. self.tab, "rift" .. self.kind)
-  self.sbuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/side", self.side_ft or "rift" .. self.kind .. "side")
+  self.sbuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/" .. (self.side_name or "side"), self.side_ft or "rift" .. self.kind .. "side")
   api.nvim_win_set_buf(self.win, self.buf)
   ui.drop_empty(initial)
   set_wo(self.win, vim.tbl_extend("force", WIN_OPTS, { cursorline = true }))
@@ -193,11 +200,11 @@ function Screen:create_layout()
     self.swin = api.nvim_get_current_win()
     api.nvim_win_set_buf(self.swin, self.sbuf)
     set_wo(self.swin, vim.tbl_extend("force", WIN_OPTS, { cursorline = false, winfixwidth = true }))
-    api.nvim_win_set_width(self.swin, math.max(40, math.floor(vim.o.columns * 0.45)))
+    api.nvim_win_set_width(self.swin, math.max(40, math.floor(vim.o.columns * (self.side_width or 0.45))))
   end
   api.nvim_set_current_win(self.win)
   vim.t[self.tab].rift = true
-  screens[self.tab] = self
+  self:registry()[self.tab] = self
   self:install_keys()
   self:install_autocmds()
   local hintbar = require("rift.hintbar")
@@ -527,7 +534,7 @@ function Screen:cleanup()
       pcall(api.nvim_buf_delete, buf, { force = true })
     end
   end
-  screens[self.tab] = nil
+  self:registry()[self.tab] = nil
 end
 
 function Screen:close()
