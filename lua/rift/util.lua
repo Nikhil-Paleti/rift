@@ -371,6 +371,19 @@ function M.warn(msg)
   M.notify(msg, vim.log.levels.WARN)
 end
 
+--- Warn that `what` failed, with the first line of the command's error (its stdout
+--- when stderr is empty), less git's and jj's "error: " / "fatal: " prefixes.
+function M.fail(what, res)
+  M.warn(what .. ": " .. M.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^Error: ", ""):gsub("^fatal: ", ""))
+end
+
+--- Copy `text` to the unnamed register and, when there is one, the system clipboard.
+function M.copy(text)
+  vim.fn.setreg('"', text)
+  pcall(vim.fn.setreg, "+", text)
+  M.notify("copied " .. text)
+end
+
 --- A key description that differs by repo: `git` in git repos, `jj` in jj repos. nil hides
 --- the key from the ? popup in that repo (it does nothing there).
 function M.by_kind(git, jj)

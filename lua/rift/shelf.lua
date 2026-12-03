@@ -21,7 +21,7 @@ local function after()
 end
 
 local function fail(what, res)
-  require("rift.editor").fail(what, res)
+  util.fail(what, res)
   return false
 end
 

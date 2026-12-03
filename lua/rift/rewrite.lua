@@ -10,9 +10,7 @@ local ops = require("rift.ops")
 
 local M = {}
 
-local function fail(what, res)
-  util.warn(what .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^Error: ", ""):gsub("^fatal: ", ""))
-end
+local fail = util.fail
 
 local function busy(a)
   local st = ops.state(a)
@@ -323,9 +321,7 @@ end
 
 -- Cherry-pick ----------------------------------------------------------------------
 
-local function jj_op(a)
-  return util.lines(a:run({ "op", "log", "-n", "1", "--no-graph", "-T", 'id ++ "\\n"' }).stdout)[1]
-end
+local jj_op = ops.jj_op
 
 --- Copy commit `cs` (one commit, or a list newest first as the graph draws
 --- them) onto where you are, oldest first. git: one rebase todo of `pick`

@@ -89,9 +89,7 @@ local function close(state)
   end
 end
 
-local function fail(what, res)
-  util.warn(what .. ": " .. util.first_line(res.stderr ~= "" and res.stderr or res.stdout):gsub("^error: ", ""):gsub("^Error: ", ""):gsub("^fatal: ", ""))
-end
+local fail = util.fail
 M.fail = fail
 
 local function body_of(lines, cc)
