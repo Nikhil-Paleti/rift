@@ -393,12 +393,14 @@ to standard groups by default, so you can override any of them.
 ```sh
 ./tests/run.sh            # needs git; jj tests run when jj is installed
 ./tests/run.sh history    # only tests whose name contains "history"
+selene lua plugin         # lint (selene.toml, vim.yml)
 ```
 
 The tests build real temporary git and jj repos and drive rift headlessly.
 
 CI runs the whole suite on Ubuntu on every push and pull request, with
-stable Neovim and the latest jj, and fails if any test is skipped.
+stable Neovim and the latest jj, and fails if any test is skipped. It also
+lints with [selene](https://github.com/Kampfkarren/selene).
 
 ## Status
 

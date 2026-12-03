@@ -47,11 +47,6 @@ local function git_line(a, base)
   return list
 end
 
-local function git_subject(a, id)
-  local res = a:run({ "log", "-1", "--format=%h %s", id })
-  return vim.trim(res.stdout)
-end
-
 --- Run an interactive rebase from `base` with our own todo (oldest first).
 --- With opts.edit, stopping at an `edit` line is fine: it returns "stopped".
 local function git_rebase(a, base, todo, what, opts)
@@ -97,7 +92,7 @@ local function git_scope(a, oldest)
   return parent, list
 end
 
-local function todo_of(a, list, verbs, after)
+local function todo_of(_a, list, verbs, after)
   local todo = {}
   for _, c in ipairs(list) do
     local verb = verbs[c.id] or "pick"

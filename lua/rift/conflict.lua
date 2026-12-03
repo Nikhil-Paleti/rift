@@ -293,7 +293,7 @@ function M.update(view)
   end)
 end
 
-local function jump(view, cs, lnum)
+local function jump(view, _cs, lnum)
   local R = view.wins.right
   api.nvim_win_set_cursor(R, { lnum, 0 })
   api.nvim_win_call(R, function()

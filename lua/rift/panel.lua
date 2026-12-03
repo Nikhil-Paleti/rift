@@ -1,7 +1,6 @@
 -- Renders the side panel: the file tree (compare mode) or the commit list
 -- (history mode). Rendering is pure: it reads view state and writes the
 -- panel buffer, recording what each line stands for in `view.line_map`.
-local config = require("rift.config")
 local icons = require("rift.icons")
 local util = require("rift.util")
 
@@ -177,7 +176,7 @@ local function file_chunks(view, idx, indent, name)
   return chunks
 end
 
-local function brand(b, view, what)
+local function brand(b, _view, what)
   b:add({ { " " }, { "rift", "RiftBrandBold" }, { " · " .. what, "RiftDim" } })
 end
 

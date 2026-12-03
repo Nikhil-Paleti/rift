@@ -1,0 +1,14 @@
+# Lint with selene (https://github.com/Kampfkarren/selene): `selene lua plugin`.
+std = "vim"
+
+[rules]
+# Style choices this codebase makes on purpose.
+mixed_table = "allow"
+multiple_statements = "allow"
+shadowing = "allow"
+# _G.Snacks and _G.MiniIcons are other plugins' globals, read to pick a picker and icons.
+global_usage = "allow"
+
+[config]
+# An if that only holds a comment says "nothing to do here" on purpose.
+empty_if = { comments_count = true }

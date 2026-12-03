@@ -1,0 +1,5 @@
+# Neovim's Lua for selene: Lua 5.1 (LuaJIT) plus the vim global.
+base: lua51
+globals:
+  vim:
+    any: true

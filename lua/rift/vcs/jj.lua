@@ -771,17 +771,16 @@ function Jj:history(path, opts)
     end
     for _, c in ipairs(parse_log(res.stdout)) do
       local e = extra[c.id] or {}
-      if c.wc and not e.summary then
-        goto continue -- @ came along but doesn't touch the file
+      -- Skip @ when it came along but doesn't touch the file.
+      if not (c.wc and not e.summary) then
+        if e.summary then
+          c.status, c.old_path = e.summary.status, e.summary.old_path
+        end
+        c.parent = e.parent
+        c.path = path
+        c.worktree = c.id == self.wc
+        out[#out + 1] = c
       end
-      if e.summary then
-        c.status, c.old_path = e.summary.status, e.summary.old_path
-      end
-      c.parent = e.parent
-      c.path = path
-      c.worktree = c.id == self.wc
-      out[#out + 1] = c
-      ::continue::
     end
   end
   return out, info
