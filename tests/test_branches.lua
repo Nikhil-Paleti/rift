@@ -584,7 +584,7 @@ local cases = {
       local lines = H.screen_lines(s)
       H.contains(lines, "4 op log")
       H.contains(lines, "Bookmarks 2")
-      H.contains(lines, "⎇ feature  local only")
+      H.contains(lines, "⎇ feature  local ")
       H.eq("feature", s:item_at().ref.name)
       local m = menu("P")
       H.contains(m, "p    push feature to origin  · new on origin")
@@ -593,16 +593,16 @@ local cases = {
       H.settle()
       H.eq(jj(dir, "log --no-graph -r feature -T commit_id"), H.sh(bare, "git rev-parse feature"))
       -- One row per bookmark: its sync with origin says it all (no tracked section).
-      H.contains(H.screen_lines(s), "⎇ feature  origin ✓")
+      H.contains(H.screen_lines(s), "⎇ feature  ✓ ")
       H.not_contains(H.screen_lines(s), "Tracked on")
-      H.not_contains(H.screen_lines(s), "⇡ feature@origin")
+      H.not_contains(H.screen_lines(s), "⇡ feature ")
       H.contains(H.side_lines(s), "✓ push feature to origin")
       -- t on the bookmark stops tracking its remote copy, and t again tracks it.
       H.screen_goto(s, "⎇ feature")
       H.keys("t")
-      H.contains(H.screen_lines(s), "⎇ feature  origin, not tracked")
+      H.contains(H.screen_lines(s), "⎇ feature  untracked")
       H.keys("t")
-      H.contains(H.screen_lines(s), "⎇ feature  origin ✓")
+      H.contains(H.screen_lines(s), "⎇ feature  ✓ ")
       menu("F", "F")
       H.ok(entries(dir)[#entries(dir)].ok, "fetch ran")
     end,
@@ -757,7 +757,7 @@ local cases = {
       H.keys("W") -- asks the remote for its names
       H.settle()
       H.contains(H.screen_lines(s), "On origin 1")
-      H.screen_goto(s, "⇡ newone@origin")
+      H.screen_goto(s, "⇡ newone ")
       H.ok(s:item_at().ref.unfetched, "newone is listed as not fetched")
       H.contains(cursor_hls(s), "RiftUnfetched")
       H.keys("<CR>")
@@ -765,14 +765,14 @@ local cases = {
       -- f fetches it, and it stays on origin's side.
       H.keys("f")
       H.settle()
-      H.screen_goto(s, "⇡ newone@origin")
+      H.screen_goto(s, "⇡ newone ")
       H.ok(not s:item_at().ref.unfetched, "newone is fetched now")
       H.contains(cursor_hls(s), "RiftRev")
       H.not_contains(H.screen_lines(s), "⎇ newone")
       -- t makes it yours: a bookmark of yours, in sync with origin.
       H.keys("t")
       H.settle()
-      H.not_contains(H.screen_lines(s), "⇡ newone@origin")
+      H.not_contains(H.screen_lines(s), "⇡ newone ")
       H.screen_goto(s, "⎇ newone")
       H.eq("newone@origin", s:item_at().ref.upstream)
     end,
@@ -789,12 +789,12 @@ local cases = {
       local s = H.screen(dir)
       H.keys("W")
       H.settle()
-      H.contains(H.screen_lines(s), "⇡ theirs@origin  ↓")
-      H.screen_goto(s, "⇡ theirs@origin")
+      H.ok(table.concat(H.screen_lines(s), "\n"):find("⇡ theirs%s+↓"), "theirs has ↓")
+      H.screen_goto(s, "⇡ theirs ")
       H.keys("f")
       H.settle()
-      H.not_contains(H.screen_lines(s), "⇡ theirs@origin  ↓")
-      H.contains(H.screen_lines(s), "⇡ theirs@origin")
+      H.ok(not table.concat(H.screen_lines(s), "\n"):find("⇡ theirs%s+↓"), "theirs lost its ↓")
+      H.contains(H.screen_lines(s), "⇡ theirs ")
     end,
   },
   {
@@ -826,7 +826,7 @@ local cases = {
       H.contains(H.side_lines(s), "✓ fetch feature@origin")
       -- A row on origin's side fetches itself, and only itself.
       local before_main = at("main")
-      H.screen_goto(s, "⇡ other@origin")
+      H.screen_goto(s, "⇡ other ")
       H.keys("f")
       H.settle()
       H.eq(H.sh(bare, "git rev-parse other"), at("other"))
@@ -959,15 +959,15 @@ local cases = {
       H.contains(lines, "On origin 501")
       H.contains(lines, "Show more") -- a page at a time
       lines = search(s, "zeta")
-      H.contains(lines, "⇡ zeta-special@origin")
-      H.screen_goto(s, "⇡ zeta-special@origin")
+      H.contains(lines, "⇡ zeta-special ")
+      H.screen_goto(s, "⇡ zeta-special ")
       H.eq("main-2", s:item_at().ref.subject)
       H.ok(s:item_at().ref.date and s:item_at().ref.id, "a drawn row has its date and commit")
       H.not_contains(lines, "topic-")
       H.keys("<Esc>")
       H.contains(H.screen_lines(s), "On origin 501")
       search(s, "topic-77")
-      H.screen_goto(s, "⇡ user/topic-77@origin")
+      H.screen_goto(s, "⇡ user/topic-77 ")
       -- Names only: the commit is looked up when it's needed.
       H.contains(H.side_lines(s), "main-2")
       H.keys("<CR>")
@@ -1024,6 +1024,38 @@ local cases = {
       H.keys("c")
       H.eq("main-2", jj(dir, "log --no-graph -r @- -T description"))
       H.eq("f3", jj(dir, "log --no-graph -r @-- -T description"))
+    end,
+  },
+  {
+    "jj: a long bookmark name loses its middle, and the columns after it line up",
+    function()
+      if vim.fn.executable("jj") ~= 1 then
+        return
+      end
+      local dir = H.jj_repo()
+      local long = "nikhil/PLAT-48213-migrate-artifact-uploader-to-streaming-api"
+      jj(dir, "bookmark create " .. long .. " -r main")
+      local s = H.screen(dir)
+      local rows = vim.tbl_filter(function(l)
+        return l:find("⎇", 1, true)
+      end, H.screen_lines(s))
+      local cut
+      for _, l in ipairs(rows) do
+        if l:find("nikhil/PLAT", 1, true) then
+          cut = l
+        end
+      end
+      H.ok(cut and cut:find("…", 1, true) and cut:find("…[%w-]*api "), "the name keeps its start and end: " .. tostring(cut))
+      H.ok(not cut:find(long, 1, true), "the whole name doesn't fit")
+      -- The sync text starts at the same column on every row.
+      local col
+      for _, l in ipairs(rows) do
+        local at = vim.fn.strdisplaywidth(l:match("^(.-)local") or "")
+        col = col or at
+        H.eq(col, at)
+      end
+      H.screen_goto(s, "nikhil/PLAT")
+      H.eq(long, s:item_at().ref.name)
     end,
   },
 }
