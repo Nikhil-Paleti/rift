@@ -181,8 +181,9 @@ local function files_of(a, c, parent_id)
   if #c.parents == 1 and c.parents[1] == parent_id then
     files, stats = Jj._parse_summary(c.summary), Jj._parse_stats(c.git)
   else
-    files = a:changed_files(parent_id, c.id) or {}
-    stats = #files > 0 and a:stats(parent_id, c.id) or {}
+    local wait_stats
+    files, _, wait_stats = a:changed_files_stats(parent_id, c.id)
+    files, stats = files or {}, wait_stats()
   end
   for _, f in ipairs(files) do
     local s = stats[f.path]

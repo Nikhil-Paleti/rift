@@ -69,6 +69,115 @@ function M.system(cmd, opts)
   return coroutine.yield()
 end
 
+--- Run a command whose output comes in two parts, and wait inside a coroutine only for
+--- the first: the output before the first line that starts with `marker`. Returns that
+--- text, `finish`, which waits for the process to end and returns { code, stdout,
+--- stderr } with the whole output, and `early`: false when the process ended before
+--- printing `marker` (check finish().code then), true when the second part is on its
+--- way. Outside a coroutine it simply runs to the end.
+---@param cmd string[]
+---@param opts? { cwd?: string, env?: table }
+---@param marker string
+---@return string head, fun(): { code: integer, stdout: string, stderr: string } finish, boolean early
+function M.system_split(cmd, opts, marker)
+  opts = opts or {}
+  local function head_of(text)
+    if text:sub(1, #marker) == marker then
+      return "", true
+    end
+    local at = text:find("\n" .. marker, 1, true)
+    if at then
+      return text:sub(1, at), true
+    end
+    return text, false
+  end
+  if not in_coroutine() then
+    local res = M.system(cmd, opts)
+    local head, found = head_of(res.stdout)
+    return head, function()
+      return res
+    end, found
+  end
+  local co = coroutine.running()
+  local chunks, errs = {}, {}
+  local scanned = 0 -- bytes of output already searched for the marker
+  local head, early, result
+  local waiting -- "head" or "rest": what the coroutine is suspended on
+  local function on_stdout(_, data)
+    if not data then
+      return
+    end
+    vim.schedule(function()
+      chunks[#chunks + 1] = data
+      if head then
+        return
+      end
+      local text = table.concat(chunks)
+      local h, found
+      if scanned == 0 then
+        h, found = head_of(text)
+      else
+        -- Search only the new data, backing up enough for a newline and marker that
+        -- straddle two chunks. Only a match right after a newline counts here.
+        local at = text:find("\n" .. marker, math.max(scanned - #marker, 1), true)
+        if at then
+          h, found = text:sub(1, at), true
+        end
+      end
+      scanned = #text
+      if found then
+        head, early = h, true
+        if waiting == "head" then
+          waiting = nil
+          resume(co, head)
+        end
+      end
+    end)
+  end
+  local sys_opts = {
+    cwd = opts.cwd,
+    env = opts.env,
+    text = false,
+    stdout = on_stdout,
+    stderr = function(_, data)
+      if data then
+        vim.schedule(function()
+          errs[#errs + 1] = data
+        end)
+      end
+    end,
+  }
+  local ok, err = pcall(vim.system, cmd, sys_opts, function(res)
+    vim.schedule(function()
+      result = { code = res.code, stdout = table.concat(chunks), stderr = table.concat(errs) }
+      if not head then
+        head, early = result.stdout, false
+      end
+      if waiting == "head" then
+        waiting = nil
+        resume(co, head)
+      elseif waiting == "rest" then
+        waiting = nil
+        resume(co, result)
+      end
+    end)
+  end)
+  local function finish()
+    if result then
+      return result
+    end
+    waiting = "rest"
+    return coroutine.yield()
+  end
+  if not ok then
+    result = { code = -1, stdout = "", stderr = tostring(err) }
+    return "", finish, false
+  end
+  waiting = "head"
+  local h = coroutine.yield()
+  return h, finish, early
+end
+
 --- Inside a coroutine: let the editor handle input and redraw, then go on. For
 --- long loops (tens of thousands of rows) so they don't freeze Neovim.
 function M.breathe()
