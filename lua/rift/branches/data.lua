@@ -24,6 +24,7 @@ local GIT_FMT = table.concat({
   "%(committerdate:relative)",
   "%(subject)",
   "%(upstream)",
+  "%(committerdate:unix)",
 }, "%1f") .. "%1e"
 
 --- for-each-ref with GIT_FMT over `patterns`, newest first. Reads each ref's
@@ -39,9 +40,9 @@ local function git_refs(a, patterns)
   local out = {}
   for rec in res.stdout:gmatch("([^" .. REC .. "]+)") do
     rec = rec:gsub("^\n+", "")
-    local full, name, id, short, head, up, track, date, subject, upfull = unpack(vim.split(rec, SEP, { plain = true }))
+    local full, name, id, short, head, up, track, date, subject, upfull, time = unpack(vim.split(rec, SEP, { plain = true }))
     if full and full ~= "" then
-      out[#out + 1] = { full = full, name = name, id = id, short = short, head = head == "*", up = up, track = track, date = util.short_ago(date), subject = subject, upfull = upfull }
+      out[#out + 1] = { full = full, name = name, id = id, short = short, head = head == "*", up = up, track = track, date = util.short_ago(date), subject = subject, upfull = upfull, time = tonumber(time) }
     end
   end
   return out
@@ -64,6 +65,19 @@ local function git_names(a, prefix, sort)
     out[#out + 1] = { full, id }
   end
   return out
+end
+
+--- Your branches (bookmarks): the checked-out one first, then newest commit
+--- first, then by name. One with no commit time (deleted) goes last.
+local function newest_first(x, y)
+  if x.head ~= y.head then
+    return x.head
+  end
+  local tx, ty = x.time or -math.huge, y.time or -math.huge
+  if tx ~= ty then
+    return tx > ty
+  end
+  return x.name < y.name
 end
 
 --- Which remote a refs/remotes/ ref belongs to: remote, branch.
@@ -144,13 +158,7 @@ local function load_git(self)
     end
     locals[#locals + 1] = row
   end
-  -- The checked-out branch first.
-  table.sort(locals, function(x, y)
-    if x.head ~= y.head then
-      return x.head
-    end
-    return false
-  end)
+  table.sort(locals, newest_first)
   -- Trunk: what origin/HEAD points at, else origin/main or origin/master.
   local trunk
   local head = a:run({ "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD" })
@@ -230,6 +238,8 @@ local JJ_FIELDS = table.concat({
   'if(normal_target, normal_target.committer().timestamp().ago(), "")',
   'if(normal_target, normal_target.description().first_line(), "")',
   'if(remote, if(tracked, if(tracking_present, tracking_behind_count.lower() ++ "/" ++ tracking_ahead_count.lower(), ""), ""), "")',
+  -- Commit time in seconds, for sorting; a conflicted bookmark's newest side counts.
+  'if(normal_target, normal_target.committer().timestamp().format("%s"), added_targets.map(|c| c.committer().timestamp().format("%s")).join(","))',
 }, ' ++ "\\x1f" ++ ')
 local JJ_FULL = JJ_FIELDS .. ' ++ "\\x1e"'
 
@@ -383,7 +393,7 @@ local function load_jj(self)
   local locals, by_remote, order = {}, {}, {}
   local by_name = {}
   for _, rec in ipairs(recs) do
-    local name, rem, tracked, present, conflict, id, short, date, subject, counts = unpack(vim.split(rec, SEP, { plain = true }))
+    local name, rem, tracked, present, conflict, id, short, date, subject, counts, times = unpack(vim.split(rec, SEP, { plain = true }))
     if name and name ~= "" and rem ~= "git" then
       local row = {
         name = name,
@@ -394,6 +404,9 @@ local function load_jj(self)
         conflict = conflict == "true",
         present = present == "true",
       }
+      for t in (times or ""):gmatch("%d+") do
+        row.time = math.max(row.time or 0, tonumber(t))
+      end
       if rem == "" then
         row.kind = "local"
         row.head = here[name] or false
@@ -457,12 +470,7 @@ local function load_jj(self)
       end
     end
   end
-  table.sort(locals, function(x, y)
-    if x.head ~= y.head then
-      return x.head
-    end
-    return x.name < y.name
-  end)
+  table.sort(locals, newest_first)
   local all
   local saved = saved_names.read(a, self.all and remotes or order)
   if self.all then
