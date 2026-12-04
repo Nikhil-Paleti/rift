@@ -90,7 +90,17 @@ return {
       local v = H.status(dir)
       local win = header.win()
       H.ok(win and api.nvim_win_is_valid(win), "the status view has a header bar")
-      H.eq({ 0, 0 }, api.nvim_win_get_position(win))
+      -- Every other window of the tab sits under it (Neovim's tabline may be above).
+      local function on_top(w)
+        local top = api.nvim_win_get_position(w)
+        for _, o in ipairs(api.nvim_tabpage_list_wins(0)) do
+          if o ~= w and api.nvim_win_get_config(o).relative == "" and api.nvim_win_get_position(o)[1] <= top[1] then
+            return false
+          end
+        end
+        return top[2] == 0
+      end
+      H.ok(on_top(win), "the header is the top line")
       H.eq(1, api.nvim_win_get_height(win))
       H.eq(vim.o.columns, api.nvim_win_get_width(win))
       H.contains(header.text(), "rift")
@@ -114,7 +124,7 @@ return {
       H.keys("<leader>b")
       H.keys("<leader>b")
       win = header.win()
-      H.eq({ 0, 0 }, api.nvim_win_get_position(win))
+      H.ok(on_top(win), "the header is still the top line")
       H.eq(vim.o.columns, api.nvim_win_get_width(win))
       -- A diff says which one it is, with no view marked.
       local d = H.open(dir, "HEAD~1..HEAD")
