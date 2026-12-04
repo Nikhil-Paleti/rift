@@ -85,7 +85,7 @@ selected lines move. `<leader>s` `<leader>u` `<leader>x` act on the hunk under
 the cursor. Remap them in `keymaps.status` and `keymaps.status_diff`, whose
 keys are "<mode> <lhs>", like "x s".
 
-The commit editor opens in a split: `:w` or `<C-s>` commits, `q` cancels and
+The commit editor opens in a popup: `:w` or `<C-s>` commits, `q` cancels and
 keeps a draft, `<C-a>` switches a commit to an amend.
 
 CONFLICTS                                                  *rift-conflicts*

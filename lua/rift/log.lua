@@ -56,7 +56,7 @@ M.actions = {
   finish = { "finish the edit", function(l) ops.finish(l.adapter) end },
   abort = { "abort the edit", function(l) ops.abort(l.adapter) end },
   undo = { util.by_kind("undo the last operation (branch reflog)", "undo the last jj operation (any, not just rift's)"), function(l) ops.undo(l.adapter) end },
-  describe = { util.by_kind("reword this commit", "describe this commit"), function(l) l:with(function(c) require("rift.rewrite").reword(l.adapter, c, l.win) end) end },
+  describe = { util.by_kind("reword this commit", "describe this commit"), function(l) l:with(function(c) require("rift.rewrite").reword(l.adapter, c) end) end },
   squash = { "squash into its parent, keeping the parent's message", function(l) l:with(function(c) require("rift.rewrite").squash(l.adapter, c) end) end },
   drop = { util.by_kind("drop this commit", "abandon this commit"), function(l) l:with(function(c) require("rift.rewrite").drop(l.adapter, c) end) end },
   rebase = { "rebase this and what's above it onto…", function(l) l:with(function(c) require("rift.rewrite").rebase(l.adapter, c) end) end },
@@ -881,7 +881,7 @@ function Log:menu()
   end
   local rw = require("rift.rewrite")
   add("d w", a.kind == "jj" and "describe it" or "reword it", function()
-    rw.reword(a, c, self.win)
+    rw.reword(a, c)
   end)
   if not c.base then
     add("s", "squash it into its parent", function()

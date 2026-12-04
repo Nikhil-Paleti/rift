@@ -513,10 +513,20 @@ return {
       vim.api.nvim_set_current_win(bar)
       H.settle()
       H.ok(vim.api.nvim_get_current_win() ~= bar, "focus leaves the bar")
-      -- A commit editor opens above it, not below.
+      -- The commit editor is a centred popup with its keys on the border, and
+      -- the bar stays at the bottom.
       vim.api.nvim_set_current_win(v.wins.panel)
       H.keys("c")
       H.settle()
+      local ed = require("rift.editor").current
+      local cfg = vim.api.nvim_win_get_config(ed.win)
+      H.eq("editor", cfg.relative)
+      H.eq(ed.win, vim.api.nvim_get_current_win())
+      local footer = table.concat(vim.tbl_map(function(c)
+        return c[1]
+      end, cfg.footer), "")
+      H.contains(footer, "<C-s> commit")
+      H.contains(footer, "q cancel")
       local rows = {}
       for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
         rows[#rows + 1] = { w, vim.api.nvim_win_get_position(w)[1] }
