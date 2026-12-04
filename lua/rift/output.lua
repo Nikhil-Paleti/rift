@@ -207,7 +207,8 @@ function M.run(a, label, args, opts)
     end
     table.sort(set)
     entry.exact = table.concat(set, " ") .. " " .. M.shell_join(cmd)
-    return util.system(cmd, { cwd = root, env = env })
+    -- Tagged with the entry, so the output drawer shows this run once, as the action.
+    return util.system(cmd, { cwd = root, env = env, action = entry })
   end
   local res = exec(args)
   local notes = {}

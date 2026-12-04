@@ -1,4 +1,5 @@
 local H = require("tests.helpers")
+local util = require("rift.util")
 local spec = require("rift.spec")
 local Git = require("rift.vcs.git")
 local Jj = require("rift.vcs.jj")
@@ -186,6 +187,163 @@ return {
         end)
         H.eq({ c.head, c.early, c.code, true }, got, c.cmd)
       end
+    end,
+  },
+  {
+    "cmdlog records every command with its result, never its output",
+    function()
+      local cmdlog = require("rift.cmdlog")
+      local dir = H.tmpdir("cmdlog")
+      local seen = {}
+      local stop = cmdlog.subscribe(function(root, e)
+        seen[#seen + 1] = { root, e.running }
+      end)
+      local res = util.system(
+        { "sh", "-c", "printf 'a\\nb\\nc'; for i in 1 2 3 4 5; do echo err$i >&2; done; exit 3" },
+        { cwd = dir, env = { GH_TOKEN = "s3cret", GIT_CONFIG_KEY_0 = "remote.origin.tagOpt" } }
+      )
+      stop()
+      H.eq(3, res.code)
+      local list = cmdlog.list(dir)
+      H.eq(1, #list)
+      local e = list[1]
+      H.eq({ false, 3, 3, 5 }, { e.running, e.code, e.out_lines, e.out_bytes })
+      H.eq("err1\nerr2\nerr3\nerr4\nerr5", e.stderr)
+      H.eq(nil, e.stdout)
+      H.eq({ GH_TOKEN = "…", GIT_CONFIG_KEY_0 = "remote.origin.tagOpt" }, e.env)
+      H.eq(true, e.secs >= 0)
+      H.eq({ { dir, true }, { dir, false } }, seen)
+    end,
+  },
+  {
+    "cmdlog keeps the end of stderr, a fixed number of entries, and groups by coroutine",
+    function()
+      local cmdlog = require("rift.cmdlog")
+      local dir = H.tmpdir("cmdlog")
+      local res = util.system({ "sh", "-c", "for i in $(seq 1 30); do echo line$i >&2; done" }, { cwd = dir })
+      H.eq(0, res.code)
+      local lines = vim.split(cmdlog.list(dir)[1].stderr, "\n")
+      H.eq({ cmdlog.TAIL_LINES, "line11", "line30" }, { #lines, lines[1], lines[#lines] })
+
+      local max = cmdlog.MAX
+      cmdlog.MAX = 3
+      for i = 1, 5 do
+        util.system({ "sh", "-c", "exit " .. i }, { cwd = dir })
+      end
+      cmdlog.MAX = max
+      local codes = vim.tbl_map(function(e)
+        return e.code
+      end, cmdlog.list(dir))
+      H.eq({ 3, 4, 5 }, codes)
+
+      cmdlog.clear(dir)
+      for _ = 1, 2 do
+        util.spawn(function()
+          util.system({ "true" }, { cwd = dir })
+          util.system({ "true" }, { cwd = dir })
+        end)
+      end
+      H.settle()
+      local g = vim.tbl_map(function(e)
+        return e.group
+      end, cmdlog.list(dir))
+      local per = {}
+      for _, id in ipairs(g) do
+        per[id] = (per[id] or 0) + 1
+      end
+      H.eq({ 2, 2 }, vim.tbl_values(per))
+    end,
+  },
+  {
+    "cmdlog files a command under the repository it was pointed at",
+    function()
+      local cmdlog = require("rift.cmdlog")
+      H.eq("/r", cmdlog.root_of({ "git", "-C", "/r", "status" }, "/elsewhere"))
+      H.eq("/r", cmdlog.root_of({ "jj", "-R", "/r/", "log" }))
+      H.eq("/r", cmdlog.root_of({ "git", "--git-dir", "/r/.git", "cat-file" }))
+      H.eq("/r", cmdlog.root_of({ "git", "--git-dir", "/r/.jj/repo/store/git", "cat-file" }))
+      H.eq("/r", cmdlog.root_of({ "git", "-C", "/r", "commit", "-C", "HEAD" }))
+      H.eq("/w", cmdlog.root_of({ "gh", "pr", "view", "-R", "acme/mono" }, "/w"))
+      H.eq("/w", cmdlog.root_of({ "gh", "api" }, "/w"))
+      H.eq("", cmdlog.root_of({ "gh", "api" }))
+    end,
+  },
+  {
+    "drawer: the short form leaves out rift's own flags and cuts long arguments",
+    function()
+      local drawer = require("rift.drawer")
+      H.eq("git log -6 main", drawer.short({ "git", "-C", "/r", "--no-pager", "-c", "core.quotepath=false", "-c", "color.ui=never", "log", "-6", "main" }))
+      H.eq("git commit -C HEAD", drawer.short({ "git", "-C", "/r", "commit", "-C", "HEAD" }))
+      H.eq("jj log -r @", drawer.short({ "jj", "--no-pager", "--color=never", "-R", "/r", "log", "-r", "@" }))
+      H.eq("gh api graphql -f 'query=query {…'", drawer.short({ "gh", "api", "graphql", "-f", "query=query {\n  repository { id }\n}" }))
+      H.eq("jj log", drawer.verb({ "jj", "-R", "/r", "log", "-r", "@" }))
+      H.eq("A=1 jj log", drawer.exact({ cmd = { "jj", "log" }, env = { A = "1" } }))
+    end,
+  },
+  {
+    "drawer: an action shows once with its command, other commands fold by the coroutine that ran them",
+    function()
+      local drawer = require("rift.drawer")
+      local output = require("rift.output")
+      local dir = H.tmpdir("drawer")
+      local a = {
+        root = dir,
+        kind = "git",
+        cmd = function(_, argv)
+          return vim.list_extend({ "git", "-C", dir }, argv)
+        end,
+      }
+      util.spawn(function()
+        output.run(a, "say version", { "--version" }, { quiet = true })
+      end)
+      util.spawn(function()
+        util.system({ "true" }, { cwd = dir })
+        util.system({ "sh", "-c", "exit 2" }, { cwd = dir })
+      end)
+      util.spawn(function()
+        util.system({ "echo", "one" }, { cwd = dir })
+      end)
+      H.settle()
+      local lines = drawer.render(dir)
+      local text = table.concat(lines, "\n")
+      H.contains(text, "✓ say version · ")
+      H.contains(text, "$ git --version")
+      H.ok(not text:find("$ git -C", 1, true), "the action's own command shows once, as the action:\n" .. text)
+      H.contains(text, "▸ 2 commands · true, sh -c · 1 failed")
+      H.contains(text, "✓ $ echo one · ")
+      H.not_contains(text, "$ true")
+
+      -- <Tab> opens a group, a shows actions only.
+      local _, _, map = drawer.render(dir)
+      local at
+      for lnum, row in pairs(map) do
+        if row.kind == "group" then
+          at = lnum
+        end
+      end
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      local win = vim.api.nvim_open_win(buf, true, { relative = "editor", row = 0, col = 0, width = 80, height = 10 })
+      vim.api.nvim_win_set_cursor(win, { at, 0 })
+      local keys = drawer.keys(function()
+        return dir
+      end, function()
+        return win
+      end, function()
+        return map
+      end, function() end)
+      keys["<Tab>"]()
+      text = table.concat((drawer.render(dir)), "\n")
+      H.contains(text, "▾ 2 commands")
+      H.contains(text, "✓ $ true · ")
+      H.contains(text, "✗ $ sh -c 'exit 2' · ")
+      keys.a()
+      text = table.concat((drawer.render(dir)), "\n")
+      H.contains(text, "say version")
+      H.not_contains(text, "commands ·")
+      H.not_contains(text, "echo one")
+      keys.a()
+      vim.api.nvim_win_close(win, true)
     end,
   },
 }

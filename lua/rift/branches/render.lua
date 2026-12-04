@@ -3,7 +3,7 @@
 local api = vim.api
 local util = require("rift.util")
 local screen = require("rift.screen")
-local output = require("rift.output")
+local drawer = require("rift.drawer")
 local remote = require("rift.remote")
 local data = require("rift.branches.data")
 
@@ -529,53 +529,31 @@ function Branches:render_side()
   end)
 end
 
---- The output pane under the list: every push, fetch and pull, newest first.
+--- The output pane under the list: every command rift ran here, newest first.
 function Branches:render_output()
   if not self:valid() then
     return
   end
-  local lines, marks, map = {}, {}, {}
-  local list = output.list(self.adapter.root)
-  if #list == 0 then
-    side_line(lines, marks, { { "  " }, { "push, fetch and pull results land here", "RiftDim" } })
-  end
-  for i = #list, 1, -1 do
-    local e = list[i]
-    local mark = e.running and { output.spinner(), "RiftAccent" } or e.ok and { "✓", "RiftAdded" } or { "✗", "RiftRemoved" }
-    local chunks = { { "  " }, { e.time, "RiftDim" }, { " " }, mark, { " " }, { e.label, "RiftFile" } }
-    if e.note then
-      chunks[#chunks + 1] = { " · " .. e.note, "RiftDim" }
-    elseif e.running then
-      chunks[#chunks + 1] = { " · running", "RiftDim" }
-    end
-    local took = output.elapsed(e)
-    if took then
-      chunks[#chunks + 1] = { " · " .. took, "RiftDim" }
-    end
-    side_line(lines, marks, chunks)
-    map[#lines] = e
-    -- The command itself, under its result.
-    side_line(lines, marks, { { "         " }, { "$ " .. e.cmd, "RiftDim" } })
-    map[#lines] = e
-  end
+  local root = self.adapter.root
+  local lines, marks, map = drawer.render(root)
   self.out_map = map
   self:set_output(lines, marks)
-  local running = output.running(self.adapter.root)
-  local now = ""
-  if running then
-    local took = output.elapsed(running)
-    now = "%#RiftAccent#" .. output.spinner() .. " %#RiftWinbarPath#" .. util.sl_escape(running.label) .. (took and (" · " .. took) or "")
-  end
-  self:output_winbar("%#RiftWinbarRev# output %#RiftWinbarSep#│ " .. now .. "%=%#RiftKey#⏎%#RiftDim# full output  %#RiftKey#O%#RiftDim# go here ")
+  self:output_winbar(drawer.winbar(root, "  %#RiftKey#O%#RiftDim# go here"))
 end
 
 function Branches:output_keys()
   local keys = screen.Screen.side_keys(self)
-  keys["<CR>"] = function()
-    local e = self.out_map and self.out_map[api.nvim_win_get_cursor(self.owin)[1]]
-    if e then
-      output.show(e)
-    end
+  local dkeys = drawer.keys(function()
+    return self.adapter.root
+  end, function()
+    return self.owin
+  end, function()
+    return self.out_map
+  end, function()
+    self:render_output()
+  end)
+  for lhs, fn in pairs(dkeys) do
+    keys[lhs] = fn
   end
   return keys
 end

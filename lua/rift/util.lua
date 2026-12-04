@@ -1,6 +1,8 @@
 -- Small async and path helpers. Every VCS call goes through `M.system`, which
 -- runs the process with vim.system and suspends the calling coroutine until it
--- finishes, so nothing ever blocks the editor.
+-- finishes, so nothing ever blocks the editor. Both record every command in
+-- rift.cmdlog.
+local cmdlog = require("rift.cmdlog")
 local M = {}
 
 local function report(err)
@@ -45,26 +47,31 @@ end
 --- Run a command and wait for it inside a coroutine.
 --- Returns { code, stdout, stderr }.
 ---@param cmd string[]
----@param opts? { cwd?: string, stdin?: string, env?: table }
+---@param opts? { cwd?: string, stdin?: string, env?: table, action?: table }
 function M.system(cmd, opts)
   opts = opts or {}
   local sys_opts = { cwd = opts.cwd, text = false, stdin = opts.stdin, env = opts.env }
+  local entry = cmdlog.start(cmd, opts)
+  local function done(res)
+    cmdlog.finish(entry, res)
+    return res
+  end
   if not in_coroutine() then
     local ok, obj = pcall(vim.system, cmd, sys_opts)
     if not ok then
-      return { code = -1, stdout = "", stderr = tostring(obj) }
+      return done({ code = -1, stdout = "", stderr = tostring(obj) })
     end
     local res = obj:wait()
-    return { code = res.code, stdout = res.stdout or "", stderr = res.stderr or "" }
+    return done({ code = res.code, stdout = res.stdout or "", stderr = res.stderr or "" })
   end
   local co = coroutine.running()
   local ok, err = pcall(vim.system, cmd, sys_opts, function(res)
     vim.schedule(function()
-      resume(co, { code = res.code, stdout = res.stdout or "", stderr = res.stderr or "" })
+      resume(co, done({ code = res.code, stdout = res.stdout or "", stderr = res.stderr or "" }))
     end)
   end)
   if not ok then
-    return { code = -1, stdout = "", stderr = tostring(err) }
+    return done({ code = -1, stdout = "", stderr = tostring(err) })
   end
   return coroutine.yield()
 end
@@ -147,9 +154,11 @@ function M.system_split(cmd, opts, marker)
       end
     end,
   }
+  local entry = cmdlog.start(cmd, opts)
   local ok, err = pcall(vim.system, cmd, sys_opts, function(res)
     vim.schedule(function()
       result = { code = res.code, stdout = table.concat(chunks), stderr = table.concat(errs) }
+      cmdlog.finish(entry, result)
       if not head then
         head, early = result.stdout, false
       end
@@ -171,6 +180,7 @@ function M.system_split(cmd, opts, marker)
   end
   if not ok then
     result = { code = -1, stdout = "", stderr = tostring(err) }
+    cmdlog.finish(entry, result)
     return "", finish, false
   end
   waiting = "head"

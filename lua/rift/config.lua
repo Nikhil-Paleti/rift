@@ -45,6 +45,7 @@ M.defaults = {
   -- Keymaps: key -> action name, or false to disable a default.
   keymaps = {
     panel = {
+      ["!"] = "output", -- show or hide what rift ran
       ["<CR>"] = "select",
       ["o"] = "select",
       ["l"] = "select",
@@ -82,6 +83,7 @@ M.defaults = {
       ["<leader>e"] = "focus_panel",
       ["<leader>b"] = "toggle_panel",
       ["<leader>p"] = "pick",
+      ["<leader>!"] = "output", -- these are your files, so Vim's ! filter stays
       ["?"] = "help", -- over Vim's backward search, only while rift is open
     },
     -- The status view (:Rift): these win over the panel keys there.
@@ -136,6 +138,7 @@ M.defaults = {
     },
     -- The commit graph (:RiftLog).
     log = {
+      ["!"] = "output",
       ["<CR>"] = "open",
       ["o"] = "open",
       ["<2-LeftMouse>"] = "open",
@@ -201,6 +204,7 @@ M.defaults = {
     },
     -- View 4: stashes (git) or the operation log (jj). :RiftStash
     shelf = {
+      ["!"] = "output",
       ["<CR>"] = "open",
       ["a"] = "apply",
       ["p"] = "pop",

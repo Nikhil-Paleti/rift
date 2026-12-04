@@ -211,6 +211,10 @@ function Screen:create_layout()
   hintbar.attach(self.tab, function()
     return hintbar.format(self:hint_keys())
   end)
+  -- The branches view has its own output pane under the list.
+  if not self.horizontal then
+    require("rift.drawer").restore(self.adapter.root)
+  end
 end
 
 --- The hint bar's keys: winbar_keys with ? first, so a narrow bar keeps it.

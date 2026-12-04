@@ -2,9 +2,13 @@
 -- statusline, with the keys for the window you're in. Every rift screen (status and
 -- diffs, the graph, branches, the stash / op log) has one.
 --
+-- A window rift opens with keys of its own sets w:rift_hints (statusline
+-- format, see M.format), and the bar shows those while you're in it.
+--
 -- It's a real window, not a float (a float would hide the last line of each pane),
 -- and focus never stays in it. Splits that open at the bottom (the commit editor, a
--- PR comment) call to_bottom so it stays under them.
+-- PR comment) call to_bottom so it stays under them. While the output drawer is
+-- hidden, the right end says what rift ran last (rift.drawer.ticker).
 local api = vim.api
 
 local M = {}
@@ -40,13 +44,31 @@ function M.update(tab)
   if not valid_win(focus) then
     focus = api.nvim_get_current_win()
   end
-  local ok, fmt = pcall(bar.hints, focus)
+  -- A window with keys of its own (the commit editor, the output drawer) says
+  -- so in w:rift_hints; anything else gets the screen's keys.
+  local ok, fmt
+  local own = valid_win(focus) and vim.w[focus].rift_hints
+  if type(own) == "string" then
+    ok, fmt = true, own
+  else
+    ok, fmt = pcall(bar.hints, focus)
+  end
   if not ok then
     return
   end
+  -- What rift ran last goes at the right end, when it fits beside the keys.
+  local width = api.nvim_win_get_width(bar.win)
+  local tok, tick = pcall(require("rift.drawer").ticker, bar.tab, focus)
+  if tok and tick then
+    local kok, k = pcall(api.nvim_eval_statusline, fmt or "", { winid = bar.win, maxwidth = width })
+    local tiok, t = pcall(api.nvim_eval_statusline, tick, { winid = bar.win, maxwidth = width })
+    if kok and tiok and k.width + t.width + 4 <= width then
+      fmt = (fmt or "") .. "%=" .. tick .. " "
+    end
+  end
   -- Too wide: cut from the end, so the first keys (? first) always show.
   local res
-  ok, res = pcall(api.nvim_eval_statusline, (fmt or "") .. "%<", { winid = bar.win, highlights = true, maxwidth = api.nvim_win_get_width(bar.win) })
+  ok, res = pcall(api.nvim_eval_statusline, (fmt or "") .. "%<", { winid = bar.win, highlights = true, maxwidth = width })
   if not ok then
     return
   end

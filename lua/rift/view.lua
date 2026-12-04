@@ -99,6 +99,7 @@ function View:create_layout()
   require("rift.hintbar").attach(self.tab, function(focus)
     return require("rift.panel").hints(self, focus)
   end)
+  require("rift.drawer").restore((self.home_adapter or self.adapter).root)
 end
 
 -- The hint bar (rift.hintbar): the keys for the window you're in, at the bottom.
