@@ -1,5 +1,6 @@
--- The commit editor: a split at the bottom of the rift tab where you write a
--- message. :w or <C-s> commits, q cancels and keeps the draft.
+-- The commit editor: a popup in the middle of the screen where you write a
+-- message, over whatever rift screen you're on. :w or <C-s> commits, q cancels
+-- and keeps the draft.
 --
 --   git  commit   what's staged (everything tracked when nothing is, like -a)
 --        amend    the staged changes into HEAD, with a new message
@@ -92,13 +93,27 @@ end
 local fail = util.fail
 M.fail = fail
 
+--- Where the popup goes: centred, up to 80 wide and 16 tall, smaller on a small screen.
+local function place()
+  local cols, lines = vim.o.columns, vim.o.lines - vim.o.cmdheight
+  local width = math.max(20, math.min(80, cols - 8))
+  local height = math.max(4, math.min(16, lines - 6))
+  return {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.max(0, math.floor((lines - height) / 2) - 1),
+    col = math.max(0, math.floor((cols - width) / 2)),
+  }
+end
+
 local function body_of(lines, cc)
   return vim.tbl_filter(function(l)
     return l:sub(1, #cc) ~= cc
   end, lines)
 end
 
---- A message editor in a bottom split.
+--- A message editor in a popup.
 ---@param opts { adapter: table, title: string, verb: string, initial: string[], comments: string[],
 ---  draft_key: string, allow_empty?: boolean, extra_keys?: table, win?: integer,
 ---  submit: fun(msg: string): (boolean, string?) } submit runs in a coroutine and
@@ -128,22 +143,47 @@ function M.message(opts)
   if opts.win and api.nvim_win_is_valid(opts.win) then
     api.nvim_set_current_win(opts.win)
   end
-  vim.cmd("botright 14split")
-  state.win = api.nvim_get_current_win()
-  api.nvim_win_set_buf(state.win, buf)
-  vim.wo[state.win].winfixheight = true
-  -- Keep rift's hint bar at the very bottom, under the editor (from the status
-  -- view, the graph or the branch list alike).
-  require("rift.hintbar").to_bottom()
-  vim.wo[state.win].spell = true
+  -- The keys sit on the popup's bottom border, the title on its top one.
+  local footer = { { " " } }
   local function k(key, text)
-    return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
+    footer[#footer + 1] = { key, "RiftKey" }
+    footer[#footer + 1] = { " " .. text .. "  ", "RiftDim" }
   end
-  local hints = { k("<C-s>", opts.verb), k("q", "cancel") }
+  k("<C-s>", opts.verb)
+  k("q", "cancel")
   for _, e in ipairs(opts.extra_keys or {}) do
-    hints[#hints + 1] = k(e[1], e[2])
+    k(e[1], e[2])
   end
-  vim.wo[state.win].winbar = "%#RiftWinbarRev# " .. util.sl_escape(opts.title) .. " %#RiftWinbarSep#│ " .. table.concat(hints, "  ")
+  local cfg = vim.tbl_extend("force", place(), {
+    style = "minimal",
+    border = "rounded",
+    title = { { " " .. opts.title .. " ", "RiftWinbarRev" } },
+    title_pos = "left",
+    footer = footer,
+    footer_pos = "right",
+  })
+  state.win = api.nvim_open_win(buf, true, cfg)
+  vim.wo[state.win].spell = true
+  vim.wo[state.win].wrap = true
+  vim.wo[state.win].linebreak = true
+  -- Stay centred when Neovim is resized.
+  local group = api.nvim_create_augroup("rift_editor_" .. buf, { clear = true })
+  api.nvim_create_autocmd("VimResized", {
+    group = group,
+    callback = function()
+      if api.nvim_win_is_valid(state.win) then
+        pcall(api.nvim_win_set_config, state.win, place())
+      end
+    end,
+  })
+  api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    buffer = buf,
+    once = true,
+    callback = function()
+      pcall(api.nvim_del_augroup_by_id, group)
+    end,
+  })
   M.current = state
   api.nvim_win_set_cursor(state.win, { 1, #(initial[1] or "") })
 
