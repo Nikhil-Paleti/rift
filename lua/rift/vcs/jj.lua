@@ -801,10 +801,10 @@ function Jj:short(id)
 end
 
 function Jj:complete()
-  local res = vim.system(self:cmd({ "bookmark", "list", "--all-remotes", "-T", 'name ++ if(remote, "@" ++ remote) ++ "\\n"' }), {
-    text = true,
-    cwd = self.root,
-  }):wait()
+  local res = util.system(
+    self:cmd({ "bookmark", "list", "--all-remotes", "-T", 'name ++ if(remote, "@" ++ remote) ++ "\\n"' }),
+    { cwd = self.root }
+  )
   local names = {}
   for _, n in ipairs(util.lines(res.stdout)) do
     if not n:match("@git$") then
