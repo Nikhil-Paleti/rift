@@ -613,6 +613,13 @@ function M.open(root)
   for lhs, fn in pairs(keys) do
     vim.keymap.set("n", lhs, fn, { buffer = d.buf, nowait = true, silent = true })
   end
+  vim.w[d.win].rift_hints = require("rift.hintbar").format({
+    { "<CR>", "full command" },
+    { "<Tab>", "open" },
+    { "a", "actions only" },
+    { "y", "copy" },
+    { "q", "hide" },
+  })
   api.nvim_create_autocmd("WinClosed", {
     pattern = tostring(d.win),
     once = true,
