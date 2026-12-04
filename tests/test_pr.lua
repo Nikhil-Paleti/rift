@@ -335,6 +335,10 @@ return {
       for _, text in ipairs({ "Why 2?", "Because.", "✓ resolved · bob" }) do
         H.eq("", left[row_of(right, text)], text .. " faces a blank line\n" .. both)
       end
+      -- A thin rule sits between the two replies, and faces a blank line too.
+      local rule = row_of(right, "╌╌╌╌")
+      H.ok(rule and rule > row_of(right, "Why 2?") and rule < row_of(right, "Because."), "a rule between the replies\n" .. both)
+      H.eq("", left[rule], "the rule faces a blank line\n" .. both)
       H.eq("", right[row_of(left, "Old header")], "the left side's comment faces a blank line too\n" .. both)
       reset_gh()
     end,

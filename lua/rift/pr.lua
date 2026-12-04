@@ -411,9 +411,11 @@ local function thread_virt(t, width, draft)
     return lines
   end
   local bar = "  ┃ "
+  -- A thin dashed rule between replies, so where one ends and the next starts shows.
+  local rule = string.rep("╌", math.max(8, math.min(40, width - 6)))
   for i, c in ipairs(t.comments) do
     if i > 1 then
-      lines[#lines + 1] = { { bar, "RiftPRThread" } }
+      lines[#lines + 1] = { { bar, "RiftPRThread" }, { rule, "RiftBorder" } }
     end
     lines[#lines + 1] = {
       { bar, "RiftPRThread" },
