@@ -152,6 +152,16 @@ return {
       H.contains(t, "bob commented")
       H.contains(t, "It flickers on every keypress.")
       assert(t:find("bob commented", 1, true) < t:find("nikhil commented", 1, true), "comments out of order")
+      -- A thin rule sits over each comment, and only over comments.
+      local lines = api.nvim_buf_get_lines(r.buf, 0, -1, false)
+      local rules = 0
+      for i, l in ipairs(lines) do
+        if l:find("^ ─+$") then
+          rules = rules + 1
+          H.ok(lines[i + 1]:find("commented", 1, true), "a rule is followed by a comment")
+        end
+      end
+      H.eq(2, rules)
       H.contains(calls(d), "--hostname ghe.example.com graphql")
       H.contains(calls(d), "number=12")
       -- ]] and [[ step from entry to entry; q closes.

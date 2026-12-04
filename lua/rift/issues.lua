@@ -155,11 +155,16 @@ function M.lines(x, width)
     entries[#entries + 1] = { author = c.author, created = c.created, body = c.body, db = c.db, what = "commented" }
   end
   local hidden = (x.total_comments or 0) - #(x.comments or {})
+  -- A thin rule over each comment, so where one ends and the next starts shows.
+  local rule = { { " " .. string.rep("─", math.max(8, width - 2)), "RiftBorder" } }
   for i, e in ipairs(entries) do
     add({})
     if i == 2 and hidden > 0 then
       add({ { ("  ⋯ %d older comment%s on GitHub (gx)"):format(hidden, hidden == 1 and "" or "s"), "RiftDim" } })
       add({})
+    end
+    if i > 1 then
+      add(rule)
     end
     starts[#starts + 1] = #lines + 1
     local head = { { e.author, "RiftPRAuthor" }, { " " }, { e.what, "RiftDim" } }
