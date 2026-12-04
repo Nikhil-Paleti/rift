@@ -188,6 +188,8 @@ return {
       H.contains(lines, "since origin/main")
       H.not_contains(lines, "init", "older than the merge base")
       api.nvim_set_current_win(v.wins.panel)
+      H.contains(H.hints(), "[r older")
+      H.contains(H.hints(), "]r newer")
       H.keys("W")
       H.eq({ "f2", "init" }, vim.tbl_map(function(e)
         return e.subject
