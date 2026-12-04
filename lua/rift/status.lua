@@ -410,11 +410,13 @@ local function file_row(view, idx)
   if icon ~= "" then
     vim.list_extend(chunks, { { icon, icon_hl }, { " " } })
   end
+  -- The name first, its folder dimmed after it, so a long path never crowds
+  -- out the name.
+  chunks[#chunks + 1] = { util.basename(f.path), current and "RiftCurrent" or "RiftFile" }
   local dir = util.dirname(f.path)
   if dir ~= "" then
-    chunks[#chunks + 1] = { dir .. "/", "RiftDim" }
+    chunks[#chunks + 1] = { "  " .. dir, "RiftDim" }
   end
-  chunks[#chunks + 1] = { util.basename(f.path), current and "RiftCurrent" or "RiftFile" }
   if f.old_path then
     chunks[#chunks + 1] = { " ← " .. f.old_path, "RiftDim" }
   end
