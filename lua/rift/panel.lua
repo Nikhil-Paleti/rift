@@ -360,7 +360,8 @@ local function render_history(b, view)
       vim.list_extend(chunks, { { e.status, STATUS_HL[e.status] }, { " " } })
     end
     chunks[#chunks + 1] = { e.worktree and "Working copy" or e.subject or "", current and "RiftCurrent" or "RiftFile" }
-    b:add(chunks, { kind = "entry", idx = i }, { right = e.date ~= "" and { { e.date .. " ", "RiftDim" } } or nil })
+    local date = e.date and e.date ~= "" and util.short_ago(e.date)
+    b:add(chunks, { kind = "entry", idx = i }, { right = date and { { date .. " ", "RiftDim" } } or nil })
   end
 end
 
@@ -399,7 +400,7 @@ function M.hints(view, win)
     return "%#RiftKey#" .. key .. "%#RiftDim# " .. text
   end
   if view.mode == "history" then
-    return " " .. table.concat({ k("?", "keys"), k("O", "whole commit"), k("]r", "older") }, "  ")
+    return " " .. table.concat({ k("?", "keys"), k("O", "whole commit"), k("[r", "older"), k("]r", "newer") }, "  ")
   end
   if require("rift.pr").state(view) then
     return require("rift.pr").winbar(view)

@@ -519,7 +519,7 @@ function Log:render()
       if c.base then
         vim.list_extend(chunks, { { "  " }, { "merge base", "RiftBase" } })
       end
-      local date = fit(chunks, si, c.date ~= "" and c.date or nil)
+      local date = fit(chunks, si, c.date ~= "" and util.short_ago(c.date) or nil)
       b:add(chunks, { kind = "commit", idx = i }, { right = date and { { date .. " ", "RiftDim" } } or nil })
     else
       b:add(chunks)
