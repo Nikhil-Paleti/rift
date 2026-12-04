@@ -188,4 +188,83 @@ return {
       end
     end,
   },
+  {
+    "cmdlog records every command with its result, never its output",
+    function()
+      local cmdlog = require("rift.cmdlog")
+      local dir = H.tmpdir("cmdlog")
+      local seen = {}
+      local stop = cmdlog.subscribe(function(root, e)
+        seen[#seen + 1] = { root, e.running }
+      end)
+      local res = util.system(
+        { "sh", "-c", "printf 'a\\nb\\nc'; for i in 1 2 3 4 5; do echo err$i >&2; done; exit 3" },
+        { cwd = dir, env = { GH_TOKEN = "s3cret", GIT_CONFIG_KEY_0 = "remote.origin.tagOpt" } }
+      )
+      stop()
+      H.eq(3, res.code)
+      local list = cmdlog.list(dir)
+      H.eq(1, #list)
+      local e = list[1]
+      H.eq({ false, 3, 3, 5 }, { e.running, e.code, e.out_lines, e.out_bytes })
+      H.eq("err1\nerr2\nerr3\nerr4\nerr5", e.stderr)
+      H.eq(nil, e.stdout)
+      H.eq({ GH_TOKEN = "…", GIT_CONFIG_KEY_0 = "remote.origin.tagOpt" }, e.env)
+      H.eq(true, e.secs >= 0)
+      H.eq({ { dir, true }, { dir, false } }, seen)
+    end,
+  },
+  {
+    "cmdlog keeps the end of stderr, a fixed number of entries, and groups by coroutine",
+    function()
+      local cmdlog = require("rift.cmdlog")
+      local dir = H.tmpdir("cmdlog")
+      local res = util.system({ "sh", "-c", "for i in $(seq 1 30); do echo line$i >&2; done" }, { cwd = dir })
+      H.eq(0, res.code)
+      local lines = vim.split(cmdlog.list(dir)[1].stderr, "\n")
+      H.eq({ cmdlog.TAIL_LINES, "line11", "line30" }, { #lines, lines[1], lines[#lines] })
+
+      local max = cmdlog.MAX
+      cmdlog.MAX = 3
+      for i = 1, 5 do
+        util.system({ "sh", "-c", "exit " .. i }, { cwd = dir })
+      end
+      cmdlog.MAX = max
+      local codes = vim.tbl_map(function(e)
+        return e.code
+      end, cmdlog.list(dir))
+      H.eq({ 3, 4, 5 }, codes)
+
+      cmdlog.clear(dir)
+      for _ = 1, 2 do
+        util.spawn(function()
+          util.system({ "true" }, { cwd = dir })
+          util.system({ "true" }, { cwd = dir })
+        end)
+      end
+      H.settle()
+      local g = vim.tbl_map(function(e)
+        return e.group
+      end, cmdlog.list(dir))
+      local per = {}
+      for _, id in ipairs(g) do
+        per[id] = (per[id] or 0) + 1
+      end
+      H.eq({ 2, 2 }, vim.tbl_values(per))
+    end,
+  },
+  {
+    "cmdlog files a command under the repository it was pointed at",
+    function()
+      local cmdlog = require("rift.cmdlog")
+      H.eq("/r", cmdlog.root_of({ "git", "-C", "/r", "status" }, "/elsewhere"))
+      H.eq("/r", cmdlog.root_of({ "jj", "-R", "/r/", "log" }))
+      H.eq("/r", cmdlog.root_of({ "git", "--git-dir", "/r/.git", "cat-file" }))
+      H.eq("/r", cmdlog.root_of({ "git", "--git-dir", "/r/.jj/repo/store/git", "cat-file" }))
+      H.eq("/r", cmdlog.root_of({ "git", "-C", "/r", "commit", "-C", "HEAD" }))
+      H.eq("/w", cmdlog.root_of({ "gh", "pr", "view", "-R", "acme/mono" }, "/w"))
+      H.eq("/w", cmdlog.root_of({ "gh", "api" }, "/w"))
+      H.eq("", cmdlog.root_of({ "gh", "api" }))
+    end,
+  },
 }
