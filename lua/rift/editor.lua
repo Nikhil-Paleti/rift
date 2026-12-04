@@ -163,6 +163,13 @@ function M.message(opts)
     footer_pos = "right",
   })
   state.win = api.nvim_open_win(buf, true, cfg)
+  -- The hint bar shows these keys, not the screen's, while you're in the popup.
+  local hint_keys = { { "<C-s>", opts.verb }, { "q", "cancel, keep draft" } }
+  for _, e in ipairs(opts.extra_keys or {}) do
+    hint_keys[#hint_keys + 1] = { e[1], e[2] }
+  end
+  vim.w[state.win].rift_hints = require("rift.hintbar").format(hint_keys)
+  require("rift.hintbar").update()
   vim.wo[state.win].spell = true
   vim.wo[state.win].wrap = true
   vim.wo[state.win].linebreak = true
