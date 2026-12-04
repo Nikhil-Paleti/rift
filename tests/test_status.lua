@@ -97,6 +97,24 @@ return {
       -- A file's name comes first, its folder dimmed after it.
       H.contains(text, "util.lua  src")
       H.not_contains(text, "src/util.lua")
+      -- A section's line shows its files' lines added and removed, in their right column.
+      local function right_of(label)
+        for row, line in ipairs(H.panel_lines(v)) do
+          if line:find(label, 1, true) then
+            local out = {}
+            for _, m in ipairs(api.nvim_buf_get_extmarks(v.panel_buf, -1, { row - 1, 0 }, { row - 1, -1 }, { details = true })) do
+              if m[4].virt_text_pos == "right_align" then
+                for _, chunk in ipairs(m[4].virt_text) do
+                  out[#out + 1] = chunk[1]
+                end
+              end
+            end
+            return vim.trim(table.concat(out))
+          end
+        end
+      end
+      H.eq("+1", right_of("Staged 1"))
+      H.eq("", right_of("Untracked 1"), "untracked files have no counts to add up")
     end,
   },
   {

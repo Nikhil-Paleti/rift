@@ -483,13 +483,19 @@ function M.render_panel(b, view)
     total = total + n
     if n > 0 or not sec.hide_empty then
       local open = not view.section_collapsed[sec.name]
+      -- The section's lines added and removed, in the files' right column.
+      local sum = { added = 0, removed = 0 }
+      for _, f in ipairs(sec.files) do
+        sum.added = sum.added + (f.added or 0)
+        sum.removed = sum.removed + (f.removed or 0)
+      end
       b:add({
         { " " },
         { open and "▾" or "▸", "RiftChevron" },
         { " " },
         { sec.title, sec.name == "conflicts" and "RiftStatusX" or "RiftHelpSection" },
         { " " .. n, "RiftDim" },
-      }, { kind = "section", name = sec.name })
+      }, { kind = "section", name = sec.name }, { right = panel.counts(sum) })
       if open then
         for idx, f in ipairs(view.files) do
           if f.section == sec.name then
