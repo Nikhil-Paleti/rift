@@ -156,7 +156,8 @@ return {
       local lines = api.nvim_buf_get_lines(r.buf, 0, -1, false)
       local rules = 0
       for i, l in ipairs(lines) do
-        if l:find("^ ─+$") then
+        -- "─" is three bytes, so match it as a whole: a line of nothing else.
+        if l:find("^ ─") and not l:gsub("─", ""):find("%S") then
           rules = rules + 1
           H.ok(lines[i + 1]:find("commented", 1, true), "a rule is followed by a comment")
         end
