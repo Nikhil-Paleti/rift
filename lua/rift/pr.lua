@@ -1244,6 +1244,7 @@ end
 
 function M.help_spec()
   return {
+    title = "PR review",
     groups = {
       { "Review", { "comment", "reply", "resolve", "next_thread", "prev_thread", "conversation", "submit", "browse", "graph" } },
       { "Files", { "select", "next_file", "prev_file", "toggle_tree", "goto_file", "copy_path" } },

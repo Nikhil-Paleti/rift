@@ -39,6 +39,44 @@ end
 
 return {
   {
+    "each ? popup names its screen in the border, and a long one fits the screen",
+    function()
+      local dir = H.git_repo()
+      local function title()
+        H.keys("?")
+        local cfg = api.nvim_win_get_config(0)
+        local t = {}
+        for _, chunk in ipairs(cfg.title or {}) do
+          t[#t + 1] = chunk[1]
+        end
+        local height = api.nvim_win_get_height(0)
+        H.keys("q")
+        return table.concat(t), height
+      end
+      local v = H.status(dir)
+      api.nvim_set_current_win(v.wins.panel)
+      H.eq(" rift · status keys ", title())
+      api.nvim_set_current_win(H.open_log(dir).win)
+      H.eq(" rift · graph keys ", title())
+      api.nvim_set_current_win(H.screen(dir, "branches").win)
+      H.eq(" rift · branches keys ", title())
+      api.nvim_set_current_win(H.screen(dir, "shelf").win)
+      H.eq(" rift · stash keys ", title())
+      local d = H.open(dir, "HEAD~1..HEAD")
+      api.nvim_set_current_win(d.wins.panel)
+      H.eq(" rift · diff keys ", title())
+      -- On a short screen the popup stops above the bottom and scrolls.
+      local lines = vim.o.lines
+      vim.o.lines = 14
+      local ok, err = pcall(function()
+        local _, height = title()
+        H.ok(height <= vim.o.lines - 6, "the popup fits the screen")
+      end)
+      vim.o.lines = lines
+      assert(ok, err)
+    end,
+  },
+  {
     "opens working tree changes with an editable right side",
     function()
       local dir = H.git_repo()

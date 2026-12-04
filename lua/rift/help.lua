@@ -29,7 +29,9 @@ local function keys_for(action, scopes)
   return out
 end
 
---- spec: { groups, scopes, describe, adapter?, extra? } (defaults: the diff view's keys).
+--- spec: { groups, scopes, describe, adapter?, extra?, title? } (defaults: the diff
+--- view's keys). title names the screen in the popup's border ("status" → "rift ·
+--- status keys").
 --- A description may be a function of the adapter, for keys that differ by repo.
 function M.lines(spec)
   spec = spec or {}
@@ -92,7 +94,9 @@ function M.open(v, spec)
     width = math.max(width, vim.fn.strdisplaywidth(l))
   end
   width = width + 3
-  local height = #lines
+  -- Never taller than the screen; a long list scrolls with j and k.
+  local room = math.max(1, vim.o.lines - 6)
+  local height = math.min(#lines, room)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -108,9 +112,9 @@ function M.open(v, spec)
     col = math.floor((vim.o.columns - width) / 2),
     style = "minimal",
     border = "rounded",
-    title = " rift keys ",
+    title = " " .. (spec.title and ("rift · " .. spec.title .. " keys") or "rift keys") .. " ",
     title_pos = "center",
-    footer = " q close ",
+    footer = #lines > height and " j k scroll · q close " or " q close ",
     footer_pos = "right",
     zindex = 60,
   })

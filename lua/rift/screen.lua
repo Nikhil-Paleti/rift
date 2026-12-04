@@ -502,7 +502,13 @@ end
 function Screen:help()
   local actions = self.actions
   local groups = self.help_groups
+  local a = self.adapter
+  local titles = {
+    branches = a.kind == "jj" and "bookmarks" or "branches",
+    shelf = require("rift.util").shelf_name(a),
+  }
   require("rift.help").open(nil, {
+    title = titles[self.kind],
     groups = type(groups) == "function" and groups(self.adapter) or groups,
     scopes = { self.kind },
     adapter = self.adapter,
