@@ -88,7 +88,17 @@ local cases = {
       H.contains(vim.wo[v.wins.theirs].winbar, "theirs")
       H.contains(vim.wo[v.wins.right].winbar, "1 conflict")
       H.ok(api.nvim_win_get_cursor(v.wins.right)[1] == 3, "the cursor starts on the conflict")
-      H.eq(true, #api.nvim_buf_get_extmarks(api.nvim_win_get_buf(v.wins.right), conflict.ns, 0, -1, {}) > 0)
+      local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(v.wins.right), conflict.ns, 0, -1, { details = true })
+      H.eq(true, #marks > 0)
+      -- The keys on the conflict use the same words as the hint bar and the help.
+      local hint = {}
+      for _, m in ipairs(marks) do
+        for _, chunk in ipairs(m[4].virt_text or {}) do
+          hint[#hint + 1] = chunk[1]
+        end
+      end
+      H.contains(table.concat(hint), "neither")
+      H.not_contains(table.concat(hint), "none")
       in_result(v)
       H.keys("ct")
       H.eq(vim.split(APP:format("2"), "\n", { trimempty = true }), result(v))
