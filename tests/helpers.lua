@@ -222,6 +222,7 @@ function H.reset()
   end
   require("rift.output").entries = {}
   require("rift.cmdlog").clear()
+  require("rift.drawer").state = {}
   require("rift.ops").edits = {}
   H.settle()
   vim.cmd("silent! tabonly!")

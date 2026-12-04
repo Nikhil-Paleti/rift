@@ -121,7 +121,7 @@ end
 
 --- Record that `cmd` started. Returns the entry to pass to M.finish.
 ---@param cmd string[]
----@param opts? { cwd?: string, env?: table }
+---@param opts? { cwd?: string, env?: table, action?: table }
 function M.start(cmd, opts)
   opts = opts or {}
   seq = seq + 1
@@ -139,6 +139,7 @@ function M.start(cmd, opts)
     cwd = opts.cwd,
     env = env,
     group = group(),
+    action = opts.action, -- the rift.output entry this command ran for, if any
     time = os.date("%H:%M:%S"),
     started = vim.uv.hrtime(),
     running = true,
