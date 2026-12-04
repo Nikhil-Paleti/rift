@@ -94,6 +94,9 @@ return {
       H.contains(text, "Untracked 1")
       H.contains(text, "⎇ feature")
       H.contains(text, "↑2") -- f2 and f3 aren't on origin/feature
+      -- A file's name comes first, its folder dimmed after it.
+      H.contains(text, "util.lua  src")
+      H.not_contains(text, "src/util.lua")
     end,
   },
   {
