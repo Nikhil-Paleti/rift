@@ -440,6 +440,23 @@ local function load_jj(self)
       r.trunk = vim.tbl_contains(TRUNKS, r.branch) or nil
     end
   end
+  -- A bookmark you deleted stays listed only while a remote still has it, since the
+  -- next push deletes it there. jj 0.48 also lists one that only Git still knows
+  -- about (colocated repos); there's nothing to push, so it isn't shown.
+  for i = #locals, 1, -1 do
+    local l = locals[i]
+    if not l.present and not l.conflict and not l.upstream then
+      table.remove(locals, i)
+      by_name[l.name] = nil
+    end
+  end
+  for _, rem in ipairs(order) do
+    for _, r in ipairs(by_remote[rem]) do
+      if r.local_name and not by_name[r.local_name] then
+        r.local_name = nil
+      end
+    end
+  end
   table.sort(locals, function(x, y)
     if x.head ~= y.head then
       return x.head
