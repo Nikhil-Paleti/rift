@@ -66,22 +66,51 @@ function M.update(tab)
       fmt = (fmt or "") .. "%=" .. tick .. " "
     end
   end
-  -- Too wide: cut from the end, so the first keys (? first) always show.
-  local res
-  ok, res = pcall(api.nvim_eval_statusline, (fmt or "") .. "%<", { winid = bar.win, highlights = true, maxwidth = width })
+  M.paint(bar.buf, bar.win, fmt or "")
+end
+
+--- Draw statusline-format text `fmt` as the one line of bar buffer `buf` shown
+--- in `win`. Too wide, it's cut from the end, so the first keys (? first)
+--- always show.
+function M.paint(buf, win, fmt)
+  local ok, res = pcall(api.nvim_eval_statusline, fmt .. "%<", {
+    winid = win,
+    highlights = true,
+    maxwidth = api.nvim_win_get_width(win),
+  })
   if not ok then
     return
   end
-  vim.bo[bar.buf].modifiable = true
-  api.nvim_buf_set_lines(bar.buf, 0, -1, false, { res.str })
-  vim.bo[bar.buf].modifiable = false
-  api.nvim_buf_clear_namespace(bar.buf, NS, 0, -1)
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, { res.str })
+  vim.bo[buf].modifiable = false
+  api.nvim_buf_clear_namespace(buf, NS, 0, -1)
   local hls = res.highlights or {}
   for i, h in ipairs(hls) do
     local stop = hls[i + 1] and hls[i + 1].start or #res.str
     if h.group and h.group ~= "" and stop > h.start then
-      pcall(api.nvim_buf_set_extmark, bar.buf, NS, 0, h.start, { end_col = stop, hl_group = h.group })
+      pcall(api.nvim_buf_set_extmark, buf, NS, 0, h.start, { end_col = stop, hl_group = h.group })
     end
+  end
+end
+
+--- Window options for a one-line bar (this one and rift.headerbar's).
+function M.bar_options(win)
+  for k, v in pairs({
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldcolumn = "0",
+    statuscolumn = "",
+    cursorline = false,
+    wrap = false,
+    spell = false,
+    list = false,
+    winbar = "",
+    winfixheight = true,
+    winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal",
+  }) do
+    pcall(api.nvim_set_option_value, k, v, { win = win, scope = "local" })
   end
 end
 
@@ -101,22 +130,7 @@ function M.open(tab)
   local cur = api.nvim_get_current_win()
   bar.moving = true
   bar.win = api.nvim_open_win(bar.buf, false, { split = "below", win = -1, height = 1 })
-  for k, v in pairs({
-    number = false,
-    relativenumber = false,
-    signcolumn = "no",
-    foldcolumn = "0",
-    statuscolumn = "",
-    cursorline = false,
-    wrap = false,
-    spell = false,
-    list = false,
-    winbar = "",
-    winfixheight = true,
-    winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal",
-  }) do
-    pcall(api.nvim_set_option_value, k, v, { win = bar.win, scope = "local" })
-  end
+  M.bar_options(bar.win)
   api.nvim_win_set_height(bar.win, 1)
   if valid_win(cur) then
     api.nvim_set_current_win(cur)
