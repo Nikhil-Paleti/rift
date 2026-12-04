@@ -449,10 +449,7 @@ function Log:render()
   if not (self.buf and api.nvim_buf_is_valid(self.buf)) then
     return
   end
-  local a = self.adapter
   local b = panel.builder()
-  require("rift.screen").tabs(b, "log", a)
-  b:blank()
   self:scope_line(b)
   self:banner(b)
   b:blank()
@@ -542,6 +539,7 @@ function Log:set_winbar()
   -- The scope stays up here; the keys are in the hint bar at the bottom.
   vim.wo[self.win].winbar = "%#RiftWinbarRev# log%#RiftWinbarSep# │ %#RiftWinbarPath#" .. scope
   require("rift.hintbar").update(self.tab)
+  require("rift.headerbar").update(self.tab)
 end
 
 -- Preview -------------------------------------------------------------------------------------

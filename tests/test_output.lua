@@ -82,4 +82,54 @@ return {
       H.ok(H.view() == v, "the status view is still open")
     end,
   },
+  {
+    "the header bar names the views across the top, marks yours, and says what a diff is",
+    function()
+      local header = require("rift.headerbar")
+      local dir = H.git_repo()
+      local v = H.status(dir)
+      local win = header.win()
+      H.ok(win and api.nvim_win_is_valid(win), "the status view has a header bar")
+      -- Every other window of the tab sits under it (Neovim's tabline may be above).
+      local function on_top(w)
+        local top = api.nvim_win_get_position(w)
+        for _, o in ipairs(api.nvim_tabpage_list_wins(0)) do
+          if o ~= w and api.nvim_win_get_config(o).relative == "" and api.nvim_win_get_position(o)[1] <= top[1] then
+            return false
+          end
+        end
+        return top[2] == 0
+      end
+      H.ok(on_top(win), "the header is the top line")
+      H.eq(1, api.nvim_win_get_height(win))
+      H.eq(vim.o.columns, api.nvim_win_get_width(win))
+      H.contains(header.text(), "rift")
+      H.contains(header.text(), " 1 status   2 graph   3 branches   4 stash ")
+      H.contains(header.text(), "git · ")
+      H.not_contains(H.panel_lines(v), "1 status", "the panel no longer repeats it")
+      -- The status view's pill is the active one.
+      local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(win), -1, 0, -1, { details = true })
+      local pill
+      for _, m in ipairs(marks) do
+        if m[4].hl_group == "RiftTabActive" then
+          pill = api.nvim_buf_get_text(api.nvim_win_get_buf(win), 0, m[3], 0, m[4].end_col, {})[1]
+        end
+      end
+      H.eq(" 1 status ", pill)
+      -- Focus never stays in it.
+      api.nvim_set_current_win(win)
+      H.settle()
+      H.ok(api.nvim_get_current_win() ~= win, "focus left the header bar")
+      -- <leader>b hides the panel and brings it back; the header stays across the top.
+      H.keys("<leader>b")
+      H.keys("<leader>b")
+      win = header.win()
+      H.ok(on_top(win), "the header is still the top line")
+      H.eq(vim.o.columns, api.nvim_win_get_width(win))
+      -- A diff says which one it is, with no view marked.
+      local d = H.open(dir, "HEAD~1..HEAD")
+      H.ok(d ~= v)
+      H.contains(header.text(), "│ HEAD~1 → HEAD")
+    end,
+  },
 }

@@ -99,6 +99,9 @@ function View:create_layout()
   require("rift.hintbar").attach(self.tab, function(focus)
     return require("rift.panel").hints(self, focus)
   end)
+  require("rift.headerbar").attach(self.tab, function()
+    return { adapter = self.home_adapter or self.adapter, on = self.mode == "status" and "status" or nil, crumb = self:crumb() }
+  end)
   require("rift.drawer").restore((self.home_adapter or self.adapter).root)
 end
 
@@ -106,6 +109,25 @@ end
 
 function View:update_hints()
   require("rift.hintbar").update(self.tab)
+  require("rift.headerbar").update(self.tab)
+end
+
+--- What the header bar (rift.headerbar) says this view is, when it isn't the
+--- status view: a PR, a file's history or a diff.
+function View:crumb()
+  if self.mode == "status" then
+    return nil
+  end
+  local pr = require("rift.pr").state(self)
+  if pr then
+    return "PR" .. (pr.number and (" #" .. pr.number) or "")
+  end
+  if self.mode == "history" then
+    local h = self.history
+    return "history" .. (h and h.path and (" " .. h.path) or "")
+  end
+  local title = self.resolved and vim.trim(require("rift.spec").describe(self.resolved)) or ""
+  return title ~= "" and title or "diff"
 end
 
 --- Put the hint bar back at the very bottom, after a split opened below it.
@@ -134,8 +156,9 @@ function View:open_panel()
     winfixwidth = true,
     winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal,SignColumn:RiftNormal,WinBar:RiftNormal,WinBarNC:RiftNormal",
   })
-  -- Back from <leader>b: the bar goes back under everything, full width.
+  -- Back from <leader>b: the bars go back under and over everything, full width.
   self:hints_to_bottom()
+  require("rift.headerbar").to_top(self.tab)
   vim.cmd("wincmd =")
   api.nvim_win_set_width(win, o.width)
 end

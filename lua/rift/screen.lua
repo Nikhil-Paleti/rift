@@ -1,6 +1,7 @@
 -- Shared plumbing for rift's list screens (branches, stash / op log): a tab
--- with a list and a side pane, keys from the config, and the numbered tabs
--- that move between status, log, branches and stash.
+-- with a list and a side pane, keys from the config, and the numbered keys
+-- (named in the header bar, rift.headerbar) that move between status, log,
+-- branches and stash.
 --
 -- A screen whose class sets `horizontal` puts the list across the top and a
 -- pane under it: the output log, with the side pane (sbuf) to its left when
@@ -37,22 +38,6 @@ function M.all(kind)
 end
 
 -- Tabs -----------------------------------------------------------------------------
-
---- The "1 status  2 graph  3 bookmarks  4 op log" line, `on` highlighted.
-function M.tabs(b, on, a)
-  local items = {
-    { "1", "status" },
-    { "2", "graph", key = "log" },
-    { "3", a and a.kind == "jj" and "bookmarks" or "branches", key = "branches" },
-    { "4", util.shelf_name(a), key = "shelf" },
-  }
-  local line = { { " " } }
-  for _, it in ipairs(items) do
-    local active = (it.key or it[2]) == on
-    vim.list_extend(line, { { it[1], active and "RiftKey" or "RiftDim" }, { " " .. it[2] .. "  ", active and "RiftStrong" or "RiftDim" } })
-  end
-  b:add(line)
-end
 
 --- Go to one of the four views of this repo, reusing its tab when it's open.
 ---@param name "status"|"log"|"branches"|"shelf"
@@ -211,6 +196,9 @@ function Screen:create_layout()
   hintbar.attach(self.tab, function()
     return hintbar.format(self:hint_keys())
   end)
+  require("rift.headerbar").attach(self.tab, function()
+    return { adapter = self.adapter, on = self.kind, crumb = self:crumb() }
+  end)
   -- The branches view has its own output pane under the list.
   if not self.horizontal then
     require("rift.drawer").restore(self.adapter.root)
@@ -351,10 +339,7 @@ function Screen:render()
   if not (self.buf and api.nvim_buf_is_valid(self.buf)) then
     return
   end
-  local a = self.adapter
   local b = panel.builder()
-  M.tabs(b, self.kind, a)
-  b:blank()
   if self.error then
     b:add({ { " " }, { self.error, "DiagnosticError" } })
   elseif not self.loaded then
@@ -390,9 +375,15 @@ function Screen:set_winbar()
   if not api.nvim_win_is_valid(self.win) then
     return
   end
-  -- The tab line in the list says where you are; the keys are in the hint bar.
+  -- The header bar says where you are; the keys are in the hint bar.
   vim.wo[self.win].winbar = ""
   require("rift.hintbar").update(self.tab)
+  require("rift.headerbar").update(self.tab)
+end
+
+--- What the header bar adds after the views' names (a mode you're in), if anything.
+function Screen:crumb()
+  return nil
 end
 
 --- Fit right-aligned chunks after `chunks` in the list window: shorten the

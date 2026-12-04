@@ -75,6 +75,8 @@ function M.setup()
   vim.api.nvim_set_hl(0, "RiftGraphHead", { fg = accent, bold = true, default = true })
   vim.api.nvim_set_hl(0, "RiftStrong", { fg = get("Normal").fg, bold = true, default = true })
   vim.api.nvim_set_hl(0, "RiftBrandBold", { fg = get("Function").fg, bold = true, default = true })
+  -- The view you're on, in the header bar: a pill in the brand color.
+  vim.api.nvim_set_hl(0, "RiftTabActive", { fg = get("Function").fg, reverse = true, bold = true, default = true })
 end
 
 return M

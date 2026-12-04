@@ -388,11 +388,6 @@ end
 
 -- Panel -------------------------------------------------------------------------
 
-local function tabs(b, on, a)
-  require("rift.screen").tabs(b, on, a)
-end
-M.tabs = tabs
-
 --- The marked files, in panel order.
 function M.marked(view)
   local out = {}
@@ -429,8 +424,6 @@ end
 function M.render_panel(b, view)
   local a = view.adapter
   local info = view.status_info
-  tabs(b, "status", a)
-  b:blank()
   if view.error then
     b:add({ { " " }, { view.error, "DiagnosticError" } })
     return
