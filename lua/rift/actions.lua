@@ -18,6 +18,7 @@ end
 
 M.list = {
   select = { "open file / fold folder", function(v) v:select() end },
+  output = { "show or hide what rift ran", function(v) require("rift.drawer").toggle(home(v).root) end },
   collapse = { "fold folder", function(v) v:collapse() end },
   collapse_all = { "fold all", function(v) v:set_all_collapsed(true) end },
   expand_all = { "unfold all", function(v) v:set_all_collapsed(false) end },

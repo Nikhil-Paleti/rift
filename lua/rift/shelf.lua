@@ -278,11 +278,12 @@ Shelf.actions = {
   log = { "commit graph", function(s) screen.go("log", s.adapter) end },
   branches = { "branches", function(s) screen.go("branches", s.adapter) end },
   refresh = { "refresh", function(s) s:refresh() end },
+  output = { "show or hide what rift ran", function(s) require("rift.drawer").toggle(s.adapter.root) end },
   close = { "close", function(s) s:close() end },
   help = { "this help", function(s) s:help() end },
 }
 
-local VIEW_KEYS = { "View", { "copy", "status", "log", "branches", "refresh", "close", "help" } }
+local VIEW_KEYS = { "View", { "copy", "status", "log", "branches", "refresh", "output", "close", "help" } }
 
 --- Only the keys that work here: the stash's in git, the op log's in jj.
 function Shelf.help_groups(a)

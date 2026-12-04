@@ -409,4 +409,160 @@ function M.attach(opts)
   end
 end
 
+-- The drawer window on any rift tab --------------------------------------------------
+
+local tabs = {} -- tabpage -> { win, buf, root, map, stop }
+
+--- Should a drawer show? `!` sets this, so it stays the way you left it as you
+--- move between screens. Starts closed: the hint bar says what last ran.
+M.wanted = false
+
+local function height()
+  return math.max(6, math.floor(vim.o.lines * 0.25))
+end
+
+local function draw(d)
+  if not (d.win and api.nvim_win_is_valid(d.win) and api.nvim_buf_is_valid(d.buf)) then
+    return
+  end
+  local lines, marks, map = M.render(d.root)
+  d.map = map
+  vim.bo[d.buf].modifiable = true
+  api.nvim_buf_set_lines(d.buf, 0, -1, false, lines)
+  vim.bo[d.buf].modifiable = false
+  api.nvim_buf_clear_namespace(d.buf, d.ns, 0, -1)
+  for _, m in ipairs(marks) do
+    pcall(api.nvim_buf_set_extmark, d.buf, d.ns, m[1], m[2], { end_col = m[3], hl_group = m[4] })
+  end
+  vim.wo[d.win].winbar = M.winbar(d.root, "  %#RiftKey#!%#RiftDim# hide")
+end
+
+--- The drawer on `tab`: { win, buf, root }, or nil.
+function M.get(tab)
+  return tabs[tab or api.nvim_get_current_tabpage()]
+end
+
+--- Is a drawer open on `tab`?
+function M.is_open(tab)
+  local d = tabs[tab or api.nvim_get_current_tabpage()]
+  return d ~= nil and d.win ~= nil and api.nvim_win_is_valid(d.win)
+end
+
+--- Close the drawer on `tab`, if there is one.
+function M.close(tab)
+  tab = tab or api.nvim_get_current_tabpage()
+  local d = tabs[tab]
+  tabs[tab] = nil
+  if not d then
+    return
+  end
+  if d.stop then
+    d.stop()
+  end
+  if d.win and api.nvim_win_is_valid(d.win) then
+    pcall(api.nvim_win_close, d.win, true)
+  end
+  if d.buf and api.nvim_buf_is_valid(d.buf) then
+    pcall(api.nvim_buf_delete, d.buf, { force = true })
+  end
+end
+
+--- Open a drawer for `root` across the bottom of the current tab, above the hint
+--- bar. Focus stays where it was.
+function M.open(root)
+  local tab = api.nvim_get_current_tabpage()
+  if M.is_open(tab) then
+    return
+  end
+  M.close(tab)
+  local cur = api.nvim_get_current_win()
+  local d = { root = root, ns = api.nvim_create_namespace("rift_drawer") }
+  d.buf = api.nvim_create_buf(false, true)
+  vim.bo[d.buf].bufhidden = "wipe"
+  vim.bo[d.buf].swapfile = false
+  vim.bo[d.buf].filetype = "riftoutput"
+  pcall(api.nvim_buf_set_name, d.buf, "rift://output/" .. tab)
+  vim.cmd("botright " .. height() .. "split")
+  d.win = api.nvim_get_current_win()
+  api.nvim_win_set_buf(d.win, d.buf)
+  for k, v in pairs({
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldcolumn = "0",
+    statuscolumn = "",
+    cursorline = true,
+    wrap = false,
+    spell = false,
+    list = false,
+    winfixheight = true,
+  }) do
+    pcall(api.nvim_set_option_value, k, v, { win = d.win, scope = "local" })
+  end
+  tabs[tab] = d
+  require("rift.hintbar").to_bottom(tab)
+  local close = function()
+    M.wanted = false
+    M.close(tab)
+  end
+  local keys = M.keys(function()
+    return d.root
+  end, function()
+    return d.win
+  end, function()
+    return d.map
+  end, function()
+    draw(d)
+  end)
+  keys.q = close
+  keys["!"] = close
+  for lhs, fn in pairs(keys) do
+    vim.keymap.set("n", lhs, fn, { buffer = d.buf, nowait = true, silent = true })
+  end
+  api.nvim_create_autocmd("WinClosed", {
+    pattern = tostring(d.win),
+    once = true,
+    callback = function()
+      if tabs[tab] == d then
+        tabs[tab] = nil
+        if d.stop then
+          d.stop()
+        end
+      end
+    end,
+  })
+  d.stop = M.attach({
+    root = root,
+    visible = function()
+      return d.win ~= nil and api.nvim_win_is_valid(d.win)
+    end,
+    draw = function()
+      draw(d)
+    end,
+  })
+  draw(d)
+  if api.nvim_win_is_valid(cur) then
+    api.nvim_set_current_win(cur)
+  end
+end
+
+--- Show or hide the drawer on the current tab. The choice carries to the next
+--- screen you open.
+function M.toggle(root)
+  if M.is_open() then
+    M.wanted = false
+    M.close()
+  else
+    M.wanted = true
+    M.open(root)
+  end
+end
+
+--- For a screen that just opened: show the drawer if you left it showing.
+function M.restore(root)
+  if M.wanted then
+    M.open(root)
+  end
+end
+
 return M
