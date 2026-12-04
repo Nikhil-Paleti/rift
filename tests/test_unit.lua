@@ -1,4 +1,5 @@
 local H = require("tests.helpers")
+local util = require("rift.util")
 local spec = require("rift.spec")
 local Git = require("rift.vcs.git")
 local Jj = require("rift.vcs.jj")
