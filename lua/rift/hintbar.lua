@@ -2,6 +2,9 @@
 -- statusline, with the keys for the window you're in. Every rift screen (status and
 -- diffs, the graph, branches, the stash / op log) has one.
 --
+-- A window rift opens with keys of its own sets w:rift_hints (statusline
+-- format, see M.format), and the bar shows those while you're in it.
+--
 -- It's a real window, not a float (a float would hide the last line of each pane),
 -- and focus never stays in it. Splits that open at the bottom (the commit editor, a
 -- PR comment) call to_bottom so it stays under them. While the output drawer is
@@ -41,7 +44,15 @@ function M.update(tab)
   if not valid_win(focus) then
     focus = api.nvim_get_current_win()
   end
-  local ok, fmt = pcall(bar.hints, focus)
+  -- A window with keys of its own (the commit editor, the output drawer) says
+  -- so in w:rift_hints; anything else gets the screen's keys.
+  local ok, fmt
+  local own = valid_win(focus) and vim.w[focus].rift_hints
+  if type(own) == "string" then
+    ok, fmt = true, own
+  else
+    ok, fmt = pcall(bar.hints, focus)
+  end
   if not ok then
     return
   end
