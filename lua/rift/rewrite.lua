@@ -107,7 +107,7 @@ end
 -- Reword ------------------------------------------------------------------------
 
 --- Open the message editor for commit `c` and reword it on save.
-function M.reword(a, c, win)
+function M.reword(a, c)
   util.spawn(function()
     if busy(a) then
       return
@@ -129,7 +129,6 @@ function M.reword(a, c, win)
       },
       draft_key = a.root .. ":reword:" .. c.id,
       allow_empty = a.kind == "jj",
-      win = win,
       submit = function(text)
         if a.kind == "jj" then
           local res = a:run({ "describe", "-r", c.id, "-m", text }, true)

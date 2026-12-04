@@ -79,8 +79,12 @@ local function summary(view, kind)
 end
 
 local function close(state)
+  local back = state.win and api.nvim_get_current_win() == state.win and state.from
   if state.win and api.nvim_win_is_valid(state.win) then
     pcall(api.nvim_win_close, state.win, true)
+  end
+  if back and api.nvim_win_is_valid(back) then
+    pcall(api.nvim_set_current_win, back)
   end
   if state.buf and api.nvim_buf_is_valid(state.buf) then
     pcall(api.nvim_buf_delete, state.buf, { force = true })
@@ -115,7 +119,7 @@ end
 
 --- A message editor in a popup.
 ---@param opts { adapter: table, title: string, verb: string, initial: string[], comments: string[],
----  draft_key: string, allow_empty?: boolean, extra_keys?: table, win?: integer,
+---  draft_key: string, allow_empty?: boolean, extra_keys?: table,
 ---  submit: fun(msg: string): (boolean, string?) } submit runs in a coroutine and
 ---  returns ok (true closes the editor) and a message to show.
 function M.message(opts)
@@ -140,9 +144,8 @@ function M.message(opts)
   pcall(function()
     vim.bo[buf].filetype = a.kind == "jj" and "jjdescription" or "gitcommit"
   end)
-  if opts.win and api.nvim_win_is_valid(opts.win) then
-    api.nvim_set_current_win(opts.win)
-  end
+  -- Closing the popup goes back to the window you opened it from.
+  state.from = api.nvim_get_current_win()
   -- The keys sit on the popup's bottom border, the title on its top one.
   local footer = { { " " } }
   local function k(key, text)
@@ -305,7 +308,6 @@ function M.open(view, kind)
       draft_key = a.root .. ":" .. kind,
       allow_empty = a.kind == "jj",
       extra_keys = extra,
-      win = view:valid() and view.wins.right or nil,
       submit = function(msg)
         local res
         if a.kind == "jj" then
