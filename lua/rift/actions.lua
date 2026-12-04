@@ -92,7 +92,7 @@ M.list = {
       if require("rift.pr").state(v) then
         return require("rift.pr").help(v)
       end
-      require("rift.help").open(v)
+      require("rift.help").open(v, { title = v.mode == "history" and "file history" or "diff" })
     end,
   },
 }

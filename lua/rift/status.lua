@@ -843,6 +843,7 @@ function M.help(view)
   local jj = view.adapter.kind == "jj"
   if api.nvim_get_current_win() == view.wins.panel then
     return require("rift.help").open(nil, {
+      title = "status",
       groups = M.help_groups(view),
       scopes = { "status", "panel" },
       adapter = view.adapter,
@@ -878,6 +879,7 @@ function M.help(view)
       { "]c [c", "next / previous hunk (Vim)" },
     }
   require("rift.help").open(nil, {
+    title = "status diff",
     groups = groups,
     scopes = { "diff", "conflict" },
     adapter = view.adapter,

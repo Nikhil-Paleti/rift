@@ -420,6 +420,7 @@ M.actions = {
 
 function M.help_spec()
   return {
+    title = "issue",
     groups = {
       { "Issue", { "comment", "reply", "state", "next", "prev", "refresh", "browse", "help", "close" } },
     },

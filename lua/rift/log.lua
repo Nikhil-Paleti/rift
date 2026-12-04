@@ -936,6 +936,7 @@ function Log:help()
     end, g[2]) }
   end
   require("rift.help").open(nil, {
+    title = "graph",
     groups = groups,
     scopes = { "log" },
     adapter = self.adapter,
