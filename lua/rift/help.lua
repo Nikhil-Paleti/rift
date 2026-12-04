@@ -9,7 +9,7 @@ local ns = api.nvim_create_namespace("rift_help")
 local GROUPS = {
   { "Files", { "select", "collapse", "next_file", "prev_file", "collapse_all", "expand_all", "toggle_tree", "goto_file", "copy_path" } },
   { "Revisions", { "pick", "toggle_merge_base", "next_commit", "prev_commit", "back", "history", "open_commit", "widen", "log" } },
-  { "View", { "refresh", "focus_panel", "toggle_panel", "close", "help" } },
+  { "View", { "refresh", "focus_panel", "toggle_panel", "output", "close", "help" } },
 }
 
 local function keys_for(action, scopes)

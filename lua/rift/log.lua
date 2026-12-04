@@ -77,6 +77,7 @@ M.actions = {
   next = { "next commit", function(l) l:jump(1) end },
   prev = { "previous commit", function(l) l:jump(-1) end },
   refresh = { "refresh", function(l) l:refresh() end },
+  output = { "show or hide what rift ran", function(l) require("rift.drawer").toggle(l.adapter.root) end },
   close = { "close the log", function(l) l:close() end },
   help = { "this help", function(l) l:help() end },
 }
@@ -97,7 +98,7 @@ local HELP_GROUPS = {
   { "Commits", { "open", "edit", "new", "insert", "menu", "copy", "next", "prev" } },
   { "Rewriting", { "describe", "squash", "drop", "rebase", "cherry_pick", "pick_into", "split", "plan", "bookmark" } },
   { "Editing", { "finish", "abort", "resolve", "undo" } },
-  { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "close", "help" } },
+  { "View", { "widen", "revs", "fetch", "status", "branches", "shelf", "refresh", "output", "close", "help" } },
 }
 
 function M.run(name)
