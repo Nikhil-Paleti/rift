@@ -43,6 +43,30 @@ return {
     end,
   },
   {
+    "the hint bar ends with the last command and the key for the rest, while the drawer is hidden",
+    function()
+      local columns = vim.o.columns
+      vim.o.columns = 220
+      local ok, err = pcall(function()
+        local dir = H.git_repo()
+        H.status(dir)
+        vim.wait(1000, function()
+          return H.hints():find("! output", 1, true) ~= nil
+        end, 20)
+        local text = H.hints()
+        H.contains(text, "! output")
+        H.contains(text, " git ")
+        H.ok(text:find("[✓✗] git ") ~= nil, "the last command shows how it ended")
+        H.keys("!")
+        H.not_contains(H.hints(), "! output")
+        H.keys("!")
+        H.contains(H.hints(), "! output")
+      end)
+      vim.o.columns = columns
+      assert(ok, err)
+    end,
+  },
+  {
     "q in the drawer closes it and leaves the screen open",
     function()
       local drawer = require("rift.drawer")

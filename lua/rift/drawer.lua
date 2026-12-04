@@ -411,6 +411,100 @@ end
 
 -- The drawer window on any rift tab --------------------------------------------------
 
+--- The repository of the rift screen in each tab, for the hint bar's ticker.
+M.roots = {} ---@type table<integer, string>
+
+-- The ticker ---------------------------------------------------------------------
+
+local function esc(s)
+  return (s:gsub("%%", "%%%%"))
+end
+
+--- The key that shows the drawer from `win`, as the hint bar should show it.
+local function drawer_key(win)
+  if not (win and api.nvim_win_is_valid(win)) then
+    return nil
+  end
+  for _, m in ipairs(api.nvim_buf_get_keymap(api.nvim_win_get_buf(win), "n")) do
+    if m.desc and m.desc:match(": output$") then
+      return (m.lhs == "!" or #m.lhs <= 1) and m.lhs or "<leader>" .. m.lhs:sub(-1)
+    end
+  end
+  return nil
+end
+
+--- The right end of the hint bar while the drawer is hidden: the command running
+--- now (or the last one) and the key that shows the rest. Statusline format.
+function M.ticker(tab, focus)
+  local root = M.roots[tab]
+  if not root or M.is_open(tab) then
+    return nil
+  end
+  local list = cmdlog.list(root)
+  local e
+  for i = #list, 1, -1 do
+    if list[i].running then
+      e = list[i]
+      break
+    end
+  end
+  e = e or list[#list]
+  local out = {}
+  if e then
+    local mark
+    if e.running then
+      mark = "%#RiftKey#" .. M.spinner()
+    elseif e.code == 0 then
+      mark = "%#RiftAdded#✓"
+    else
+      mark = "%#RiftRemoved#✗"
+    end
+    out[#out + 1] = mark .. "%#RiftDim# " .. esc(M.verb(e.cmd)) .. " · " .. (output.elapsed(e) or "")
+  end
+  local key = drawer_key(focus)
+  if key then
+    out[#out + 1] = "%#RiftKey#" .. esc(key) .. "%#RiftDim# output"
+  end
+  return #out > 0 and table.concat(out, "   ") or nil
+end
+
+-- Keep the ticker current: redraw the hint bars of tabs whose repository ran
+-- something, at most every 100 ms, and keep going while a command runs.
+local watching, queued = false, false
+local watch
+
+local function tick()
+  queued = false
+  local again = false
+  for tab, root in pairs(M.roots) do
+    if not api.nvim_tabpage_is_valid(tab) then
+      M.roots[tab] = nil
+    elseif not M.is_open(tab) then
+      require("rift.hintbar").update(tab)
+      again = again or M.running(root)
+    end
+  end
+  if again and not queued then
+    queued = true
+    vim.defer_fn(tick, 100)
+  end
+end
+
+local function on_command()
+  if not queued then
+    queued = true
+    vim.defer_fn(tick, 100)
+  end
+end
+
+watch = function()
+  if watching then
+    return
+  end
+  watching = true
+  cmdlog.subscribe(on_command)
+end
+
 local tabs = {} -- tabpage -> { win, buf, root, map, stop }
 
 --- Should a drawer show? `!` sets this, so it stays the way you left it as you
@@ -464,7 +558,7 @@ function M.close(tab)
   end
   if d.buf and api.nvim_buf_is_valid(d.buf) then
     pcall(api.nvim_buf_delete, d.buf, { force = true })
-  end
+  end  require("rift.hintbar").update(tab)
 end
 
 --- Open a drawer for `root` across the bottom of the current tab, above the hint
@@ -529,6 +623,9 @@ function M.open(root)
           d.stop()
         end
       end
+      vim.schedule(function()
+        require("rift.hintbar").update(tab)
+      end)
     end,
   })
   d.stop = M.attach({
@@ -560,6 +657,8 @@ end
 
 --- For a screen that just opened: show the drawer if you left it showing.
 function M.restore(root)
+  M.roots[api.nvim_get_current_tabpage()] = root
+  watch()
   if M.wanted then
     M.open(root)
   end

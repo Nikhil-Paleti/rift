@@ -4,7 +4,8 @@
 --
 -- It's a real window, not a float (a float would hide the last line of each pane),
 -- and focus never stays in it. Splits that open at the bottom (the commit editor, a
--- PR comment) call to_bottom so it stays under them.
+-- PR comment) call to_bottom so it stays under them. While the output drawer is
+-- hidden, the right end says what rift ran last (rift.drawer.ticker).
 local api = vim.api
 
 local M = {}
@@ -44,9 +45,19 @@ function M.update(tab)
   if not ok then
     return
   end
+  -- What rift ran last goes at the right end, when it fits beside the keys.
+  local width = api.nvim_win_get_width(bar.win)
+  local tok, tick = pcall(require("rift.drawer").ticker, bar.tab, focus)
+  if tok and tick then
+    local kok, k = pcall(api.nvim_eval_statusline, fmt or "", { winid = bar.win, maxwidth = width })
+    local tiok, t = pcall(api.nvim_eval_statusline, tick, { winid = bar.win, maxwidth = width })
+    if kok and tiok and k.width + t.width + 4 <= width then
+      fmt = (fmt or "") .. "%=" .. tick .. " "
+    end
+  end
   -- Too wide: cut from the end, so the first keys (? first) always show.
   local res
-  ok, res = pcall(api.nvim_eval_statusline, (fmt or "") .. "%<", { winid = bar.win, highlights = true, maxwidth = api.nvim_win_get_width(bar.win) })
+  ok, res = pcall(api.nvim_eval_statusline, (fmt or "") .. "%<", { winid = bar.win, highlights = true, maxwidth = width })
   if not ok then
     return
   end
