@@ -16,6 +16,7 @@ local util = require("rift.util")
 local ops = require("rift.ops")
 local screen = require("rift.screen")
 local output = require("rift.output")
+local drawer = require("rift.drawer")
 local remote = require("rift.remote")
 
 local M = {}
@@ -545,15 +546,25 @@ function M.open(opts)
   end
   local s = screen.new(Branches, a)
   s:create_layout()
-  s.unsubscribe = output.subscribe(function(root, what)
-    if root == a.root and s:valid() then
-      if what == "tick" then
-        s:render_output()
-      else
-        s:on_cursor()
-      end
+  -- A finished action can change the list; the drawer redraws itself.
+  local stop_output = output.subscribe(function(root, what)
+    if root == a.root and s:valid() and what ~= "tick" then
+      s:on_cursor()
     end
   end)
+  local stop_drawer = drawer.attach({
+    root = a.root,
+    visible = function()
+      return s:valid() and s.owin ~= nil and api.nvim_win_is_valid(s.owin)
+    end,
+    draw = function()
+      s:render_output()
+    end,
+  })
+  s.unsubscribe = function()
+    stop_output()
+    stop_drawer()
+  end
   s:render()
   s:refresh()
   return s

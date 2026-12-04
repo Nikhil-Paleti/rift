@@ -90,7 +90,8 @@ local cases = {
       H.eq("feature", s:item_at().ref.name)
       local side = H.side_lines(s)
       H.contains(side, "f3")
-      H.contains(side, "push, fetch and pull results land here")
+      -- The reads that loaded the list fold into one line under the commits.
+      H.contains(side, " commands · git ")
     end,
   },
   {

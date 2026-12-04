@@ -47,7 +47,7 @@ end
 --- Run a command and wait for it inside a coroutine.
 --- Returns { code, stdout, stderr }.
 ---@param cmd string[]
----@param opts? { cwd?: string, stdin?: string, env?: table }
+---@param opts? { cwd?: string, stdin?: string, env?: table, action?: table }
 function M.system(cmd, opts)
   opts = opts or {}
   local sys_opts = { cwd = opts.cwd, text = false, stdin = opts.stdin, env = opts.env }
