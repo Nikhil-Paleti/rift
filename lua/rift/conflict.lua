@@ -233,7 +233,7 @@ local HINT = {
   { "co", "ours" },
   { "ct", "theirs" },
   { "cb", "both" },
-  { "c0", "none" },
+  { "c0", "neither" },
 }
 
 --- Highlights and the key hint on each conflict in the result buffer.
