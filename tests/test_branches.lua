@@ -64,6 +64,18 @@ local function record(s)
   return calls
 end
 
+--- The names of the rows in the Local / Bookmarks section, top to bottom.
+local function local_rows(s)
+  local out = {}
+  for _, l in ipairs(H.screen_lines(s)) do
+    local name = l:match("^%S*%s*⎇ (%S+)")
+    if name then
+      out[#out + 1] = name
+    end
+  end
+  return out
+end
+
 local function search(s, q)
   vim.api.nvim_set_current_win(s.win)
   H.input(q, function()
@@ -92,6 +104,19 @@ local cases = {
       H.contains(side, "f3")
       -- The reads that loaded the list fold into one line under the commits.
       H.contains(side, " commands · git ")
+    end,
+  },
+  {
+    "git: local branches list the checked-out one first, then newest commit first",
+    function()
+      local dir = H.git_repo()
+      -- Names in the opposite order to their commit times.
+      for name, date in pairs({ ["aaa-old"] = "2020-01-01T00:00:00Z", ["mmm-mid"] = "2022-01-01T00:00:00Z", ["zzz-new"] = "2024-01-01T00:00:00Z" }) do
+        git(dir, ("branch %s $(GIT_COMMITTER_DATE=%s git commit-tree main^{tree} -p main -m %s)"):format(name, date, name))
+      end
+      local s = H.screen(dir)
+      -- feature is checked out; main's commit is from now.
+      H.eq({ "feature", "main", "zzz-new", "mmm-mid", "aaa-old" }, local_rows(s))
     end,
   },
   {
@@ -606,6 +631,31 @@ local cases = {
       H.contains(H.screen_lines(s), "⎇ feature  ✓ ")
       menu("F", "F")
       H.ok(entries(dir)[#entries(dir)].ok, "fetch ran")
+    end,
+  },
+  {
+    "jj: bookmarks list the one at @ first, then newest commit first, in one jj bookmark call",
+    function()
+      local dir = H.jj_repo()
+      for name, date in pairs({ ["aaa-old"] = "2020-01-01T00:00:00Z", ["mmm-mid"] = "2022-01-01T00:00:00Z", ["zzz-new"] = "2024-01-01T00:00:00Z" }) do
+        H.sh(dir, ("JJ_TIMESTAMP=%s jj new main --no-edit -m %s 2>/dev/null"):format(date, name))
+        jj(dir, ("bookmark create %s -r 'description(glob:\"%s*\")'"):format(name, name))
+      end
+      local s = H.screen(dir)
+      -- feature is where @ is; main's commit is from now.
+      H.eq({ "feature", "main", "zzz-new", "mmm-mid", "aaa-old" }, local_rows(s))
+      -- Sorting reads no more than the one bookmark list.
+      local calls = record(s)
+      s:refresh()
+      H.settle()
+      local lists = 0
+      for _, c in ipairs(calls) do
+        if c:match("^bookmark list") then
+          lists = lists + 1
+        end
+      end
+      H.eq(1, lists)
+      H.eq({ "feature", "main", "zzz-new", "mmm-mid", "aaa-old" }, local_rows(s))
     end,
   },
   {
