@@ -35,6 +35,20 @@ M.LIST_OPTS = {
   winhighlight = "Normal:RiftNormal,EndOfBuffer:RiftNormal,WinBar:RiftNormal,WinBarNC:RiftNormal",
 }
 
+--- Line numbers for the graph's and the branches' lists, as in code buffers: the
+--- real number on the cursor line, relative ones above and below, so 7j lands on
+--- the row marked 7.
+M.NUMBER_OPTS = { number = true, relativenumber = true }
+
+--- Columns `win` has for text: its width less the line numbers and any other gutter.
+function M.text_width(win)
+  if not (win and api.nvim_win_is_valid(win)) then
+    return 80
+  end
+  local info = vim.fn.getwininfo(win)[1]
+  return info.width - info.textoff
+end
+
 --- Delete `buf`, the empty buffer a new tab starts with, unless it has a name or
 --- unsaved changes.
 function M.drop_empty(buf)

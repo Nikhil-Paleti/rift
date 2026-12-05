@@ -107,6 +107,21 @@ local cases = {
     end,
   },
   {
+    "git: the branches list numbers its lines like a code buffer; the stash list doesn't",
+    function()
+      local dir = H.git_repo()
+      local s = H.screen(dir)
+      H.eq(true, vim.wo[s.win].number)
+      H.eq(true, vim.wo[s.win].relativenumber)
+      H.eq(require("rift.win").text_width(s.win), s.text_w)
+      -- The output and commit panes stay bare.
+      H.eq(false, vim.wo[s.owin].number)
+      local sh = H.screen(dir, "shelf")
+      H.eq(false, vim.wo[sh.win].number)
+      H.eq(false, vim.wo[sh.win].relativenumber)
+    end,
+  },
+  {
     "git: local branches list the checked-out one first, then newest commit first",
     function()
       local dir = H.git_repo()

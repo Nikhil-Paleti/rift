@@ -65,7 +65,7 @@ function Shelf:render_list(b)
   local a = self.adapter
   if a.kind == "jj" then
     b:add({ { " " }, { "Operations", "RiftHelpSection" }, { " " .. #self.rows .. (#self.rows >= OP_LIMIT and "+" or ""), "RiftDim" } })
-    local width = api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80
+    local width = self:list_width()
     for _, r in ipairs(self.rows) do
       local room = math.max(16, width - 14 - (r.current and 9 or 0) - vim.fn.strdisplaywidth(r.date or "") - 6)
       local subject = r.subject or ""

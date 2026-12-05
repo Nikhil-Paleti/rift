@@ -24,6 +24,8 @@ local M = {}
 local Branches = setmetatable({}, { __index = screen.Screen })
 -- The list across the top, the commits and the output log under it.
 Branches.horizontal = true
+-- Line numbers, so a count (7j) jumps to a row.
+Branches.numbers = true
 Branches.__index = Branches
 Branches.kind = "branches"
 Branches.title = "branches"
