@@ -1,6 +1,5 @@
 -- The branches view's search and drawing: the list, the commits beside it and the
 -- output log. Its methods are mixed into the Branches class in rift.branches.
-local api = vim.api
 local util = require("rift.util")
 local screen = require("rift.screen")
 local drawer = require("rift.drawer")
@@ -212,7 +211,7 @@ function Branches:jj_row(b, r)
   chunks[#chunks + 1] = { string.rep(" ", math.max(0, (self.sync_w or 0) - width_of(sync))) .. "  " }
   if not r.unfetched and not (r.lazy and not r.dated) then
     vim.list_extend(chunks, { { pad(r.short or "", 8), "RiftHash" }, { "  " }, { pad(r.date or "", 4), "RiftDim" }, { "  " } })
-    local room = (api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80) - width_of(chunks) - 1
+    local room = self:list_width() - width_of(chunks) - 1
     if room >= 8 then
       chunks[#chunks + 1] = { trunc(r.subject or (r.conflict and "" or "(no description)"), room), r.subject and "RiftFile" or "RiftDim" }
     end
@@ -346,7 +345,7 @@ function Branches:render_list(b)
   if a.kind == "jj" then
     -- Column widths for the rows: the longest name shown, up to 30% of the
     -- window (longer ones lose their middle), and the sync text.
-    local width = api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80
+    local width = self:list_width()
     local cap = math.max(24, math.floor(width * 0.30))
     self.name_w, self.sync_w = 0, SYNC_W
     -- Tens of thousands of remote names: a name no longer in bytes than the widest

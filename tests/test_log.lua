@@ -66,6 +66,40 @@ local cases = {
     end,
   },
   {
+    "git: the graph numbers its lines like a code buffer and fits rows beside the numbers",
+    function()
+      local dir = H.git_repo()
+      git(dir, "commit -q --allow-empty -m " .. string.rep("a-long-subject-", 12) .. "end")
+      local l = H.open_log(dir, "--all")
+      local ui = require("rift.win")
+      H.eq(true, vim.wo[l.win].number)
+      H.eq(true, vim.wo[l.win].relativenumber)
+      H.ok(ui.text_width(l.win) < vim.api.nvim_win_get_width(l.win), "the numbers take columns")
+      H.eq(ui.text_width(l.win), l.text_w)
+      -- No row's right-aligned date runs over its text.
+      local ns = require("rift.panel").ns
+      for i, line in ipairs(H.log_lines(l)) do
+        for _, m in ipairs(vim.api.nvim_buf_get_extmarks(l.buf, ns, { i - 1, 0 }, { i - 1, -1 }, { details = true })) do
+          local vt = m[4].virt_text
+          if vt and m[4].virt_text_pos == "right_align" then
+            local right = 0
+            for _, ch in ipairs(vt) do
+              right = right + vim.fn.strdisplaywidth(ch[1])
+            end
+            H.ok(vim.fn.strdisplaywidth(line) + right < l.text_w, "date overlaps line " .. i .. ": " .. line)
+          end
+        end
+      end
+      -- The numbers narrow when the list shrinks past 1000 lines: the rows are laid out
+      -- again for the wider text.
+      vim.bo[l.buf].modifiable = true
+      vim.api.nvim_buf_set_lines(l.buf, 0, -1, false, vim.fn["repeat"]({ "" }, 1200))
+      vim.bo[l.buf].modifiable = false
+      l:render()
+      H.eq(ui.text_width(l.win), l.text_w)
+    end,
+  },
+  {
     "git: the commit pane follows the cursor and shows the message and files",
     function()
       local dir = H.git_repo()

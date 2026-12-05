@@ -15,6 +15,7 @@ local Screen = require("rift.screen").Screen
 local Log = setmetatable({}, { __index = Screen })
 Log.__index = Log
 Log.kind = "log"
+Log.numbers = true
 Log.side_name = "commit"
 Log.side_ft = "riftcommit"
 Log.side_width = 0.42
@@ -445,10 +446,11 @@ function Log:banner(b)
   end
 end
 
-function Log:render()
+function Log:render(again)
   if not (self.buf and api.nvim_buf_is_valid(self.buf)) then
     return
   end
+  self.text_w = require("rift.win").text_width(self.win)
   local b = panel.builder()
   self:scope_line(b)
   self:banner(b)
@@ -461,7 +463,7 @@ function Log:render()
     b:add({ { " " }, { "No commits", "RiftDim" } })
   end
   local editing = self.state and self.state.target and self.state.target.short
-  local width = api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80
+  local width = self.text_w
   -- Shorten a long subject (to 30 columns at most) so the row and its date
   -- fit; when that isn't enough, drop the date rather than the subject.
   local function fit(chunks, si, date)
@@ -528,6 +530,9 @@ function Log:render()
   panel.write(self.buf, b, ns)
   self.line_map = b.map
   self:set_winbar()
+  if not again and self:gutter_changed() then
+    return self:render(true)
+  end
 end
 
 function Log:set_winbar()

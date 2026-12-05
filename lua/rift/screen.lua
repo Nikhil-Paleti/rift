@@ -176,7 +176,7 @@ function Screen:create_layout()
   self.sbuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/" .. (self.side_name or "side"), self.side_ft or "rift" .. self.kind .. "side")
   api.nvim_win_set_buf(self.win, self.buf)
   ui.drop_empty(initial)
-  set_wo(self.win, vim.tbl_extend("force", WIN_OPTS, { cursorline = true }))
+  set_wo(self.win, vim.tbl_extend("force", WIN_OPTS, { cursorline = true }, self.numbers and ui.NUMBER_OPTS or {}))
   if self.horizontal then
     self.obuf = scratch("rift://" .. self.kind .. "/" .. self.tab .. "/output", "rift" .. self.kind .. "output")
     self:arrange()
@@ -335,10 +335,22 @@ function Screen:refresh(opts)
   end)
 end
 
-function Screen:render()
+--- Columns the list has for text, as of the render under way.
+function Screen:list_width()
+  return self.text_w or ui.text_width(self.win)
+end
+
+--- After a render: did the line numbers widen (the list passed 999 rows, say)?
+--- Then the rows were fitted to a wider list than there now is.
+function Screen:gutter_changed()
+  return self.numbers and ui.text_width(self.win) ~= self.text_w
+end
+
+function Screen:render(again)
   if not (self.buf and api.nvim_buf_is_valid(self.buf)) then
     return
   end
+  self.text_w = ui.text_width(self.win)
   local b = panel.builder()
   if self.error then
     b:add({ { " " }, { self.error, "DiagnosticError" } })
@@ -369,6 +381,9 @@ function Screen:render()
   end
   self.placed = self.placed or self.loaded
   self:set_winbar()
+  if not again and self:gutter_changed() then
+    return self:render(true)
+  end
 end
 
 function Screen:set_winbar()
@@ -389,7 +404,7 @@ end
 --- Fit right-aligned chunks after `chunks` in the list window: shorten the
 --- last right chunk, then drop chunks from the front, so they never overlap.
 function Screen:fit(chunks, right)
-  local width = api.nvim_win_is_valid(self.win) and api.nvim_win_get_width(self.win) or 80
+  local width = self:list_width()
   local used = 0
   for _, c in ipairs(chunks) do
     used = used + vim.fn.strdisplaywidth(c[1] or "")
