@@ -47,11 +47,11 @@ end
 --- Run a command and wait for it inside a coroutine.
 --- Returns { code, stdout, stderr }.
 ---@param cmd string[]
----@param opts? { cwd?: string, stdin?: string, env?: table, action?: table }
+---@param opts? { cwd?: string, stdin?: string, env?: table, action?: table, shown?: string[] } shown: the command to list in the output view instead
 function M.system(cmd, opts)
   opts = opts or {}
   local sys_opts = { cwd = opts.cwd, text = false, stdin = opts.stdin, env = opts.env }
-  local entry = cmdlog.start(cmd, opts)
+  local entry = cmdlog.start(opts.shown or cmd, opts)
   local function done(res)
     cmdlog.finish(entry, res)
     return res
