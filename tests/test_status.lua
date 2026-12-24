@@ -342,6 +342,59 @@ return {
     end,
   },
   {
+    "jj: in a repo on another machine, <leader>s on a hunk is one command",
+    function()
+      if vim.fn.executable("jj") == 0 then
+        return
+      end
+      local dir = H.jj_repo()
+      H.write(dir, "list.txt", long())
+      H.sh(dir, "jj commit -m list 2>/dev/null")
+      local mine = long({ [3] = "three", [25] = "twenty-five" })
+      H.write(dir, "list.txt", mine)
+      local v = H.status(dir)
+      open_right(v, "list.txt", 25)
+      local ferry, writefile, system = package.loaded.ferry, vim.fn.writefile, vim.system
+      package.loaded.ferry = package.loaded.ferry or { host = function() return "vm" end }
+      local wrote, killed
+      vim.fn.writefile = function(lines, path, ...)
+        wrote = wrote or path == dir .. "/list.txt"
+        return writefile(lines, path, ...)
+      end
+      vim.system = function(cmd, ...)
+        local obj = system(cmd, ...)
+        if cmd[1] == "sh" then
+          -- Told to stop while the partial file is in place, as when the connection goes.
+          local timer = vim.uv.new_timer()
+          timer:start(0, 1, function()
+            local f = io.open(dir .. "/list.txt")
+            local text = f and f:read("*a")
+            if f then
+              f:close()
+            end
+            if text ~= mine then
+              killed = true
+              obj:kill("sigterm")
+              timer:close()
+            end
+          end)
+        end
+        return obj
+      end
+      local ok, err = pcall(function()
+        H.keys("<leader>s")
+        H.settle()
+      end)
+      package.loaded.ferry, vim.fn.writefile, vim.system = ferry, writefile, system
+      assert(ok, err)
+      H.ok(killed, "stopped halfway")
+      H.ok(not wrote, "the file is only written by that script")
+      H.eq(mine, H.read(dir, "list.txt"))
+      H.eq(long({ [25] = "twenty-five" }), H.sh(dir, "jj file show -r @- list.txt 2>/dev/null") .. "\n")
+      H.eq(mine, H.read(dir, "list.txt"))
+    end,
+  },
+  {
     "jj: <leader>s on a hunk snapshots twice: the squash, then the status reload",
     function()
       if vim.fn.executable("jj") == 0 then

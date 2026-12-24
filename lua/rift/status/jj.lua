@@ -30,6 +30,48 @@ local function save_buf(view)
   end
 end
 
+-- Swaps in the partial file, squashes, and swaps the final one in, on the repo's own machine.
+-- Output is held back until the file is whole again, and signals are ignored until then.
+local SWAP_AND_RUN = [[
+trap '' HUP INT TERM
+file=$1; d=$(mktemp -d) || exit 1
+cp "$2" "$d/partial" && cp "$3" "$d/full" && cp "$4" "$d/right" || { rm -rf "$d"; exit 1; }
+shift 4
+cat "$d/partial" > "$file" && "$@" > "$d/out" 2> "$d/err"
+code=$?
+if [ $code = 0 ]; then cat "$d/full" > "$file"; else cat "$d/right" > "$file"; fi
+cat "$d/err" >&2; cat "$d/out"
+rm -rf "$d"
+exit $code
+]]
+
+--- Runs jj with `partial` in the file `abs`; then the file gets `full`, or `right` if jj failed.
+local function run_with(a, abs, partial, full, right, args)
+  local ferry = package.loaded.ferry
+  if not (ferry and ferry.host(abs)) then
+    vim.fn.writefile(partial, abs)
+    local res = a:run(args, true)
+    vim.fn.writefile(res.code == 0 and full or right, abs)
+    return res
+  end
+  -- The repo is on another machine. Three steps could be cut off after the first by a lost
+  -- connection, which would leave the partial file there, so it's one.
+  local tmp, cmd = vim.fn.tempname(), a:cmd(args, true)
+  local line = { "sh", "-c", SWAP_AND_RUN, "sh", abs }
+  for name, lines in pairs({ partial = partial, full = full, right = right }) do
+    vim.fn.writefile(lines, tmp .. "-" .. name)
+  end
+  for _, name in ipairs({ "partial", "full", "right" }) do
+    line[#line + 1] = tmp .. "-" .. name
+  end
+  vim.list_extend(line, cmd)
+  local res = util.system(line, { cwd = a.root, shown = cmd })
+  for _, name in ipairs({ "partial", "full", "right" }) do
+    vim.fn.delete(tmp .. "-" .. name)
+  end
+  return res
+end
+
 --- Move the selected hunks of @'s file into `into` (a revset): write the
 --- parent plus the hunks to disk, squash that file, then put your full
 --- version back. jj rebases everything in between.
@@ -55,7 +97,6 @@ local function jj_move_hunks(view, f, sel, into, label, opts)
   if opts.above then
     full = hunks.move(right, left, side == "right" and "from" or "to", sel.l1, sel.l2) or right
   end
-  vim.fn.writefile(partial, abs)
   local args = { "squash", "--into", into, "--use-destination-message" }
   -- Editing a commit (e in the graph): keep it even if this empties it, so it stays in
   -- the chain and C still goes back.
@@ -63,8 +104,7 @@ local function jj_move_hunks(view, f, sel, into, label, opts)
     args[#args + 1] = "--keep-emptied"
   end
   vim.list_extend(args, { "--", jj_fileset(f.path) })
-  local res = a:run(args, true)
-  vim.fn.writefile(res.code == 0 and full or right, abs)
+  local res = run_with(a, abs, partial, full, right, args)
   if res.code ~= 0 then
     -- Record the restored file now, so an undo after this undoes the right thing.
     a:snapshot()
