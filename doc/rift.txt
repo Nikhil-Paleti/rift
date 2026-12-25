@@ -4,7 +4,55 @@
 CONTENTS                                                         *rift*
 
 rift compares any two points in a git or jj repo in one tab: a file panel,
-the old side and your side, using Neovim's diff mode.
+the old side and your side, using Neovim's diff mode. A repo with .jj uses jj
+(colocated repos too), anything else uses git. `?` in a view lists its keys.
+
+  Install       |rift-install|        Graph           |rift-graph|
+  Commands      |rift-commands|       Reorder plan    |rift-plan|
+  Shell         |rift-shell|          Branches        |rift-branches|
+  Lua           |rift-lua|            Stash, op log   |rift-stash|
+  Options       |rift-config|         PR review       |rift-pr|
+  Diff view     |rift-diff|           Issues          |rift-issues|
+  Actions       |rift-actions|        Highlights      |rift-highlights|
+  Status        |rift-status|         Tests           |rift-tests|
+  Conflicts     |rift-conflicts|
+
+- Branch compares start from the merge base, so you see only your changes.
+- The working-copy side is your real buffer: edit it, `:w`, and the panel
+  refreshes.
+- Logs, file history, pickers and commit stepping only look at your branch
+  since its merge base with trunk (`trunk()..@` in jj), which stays fast in a
+  monorepo. `W` widens them.
+- Everything runs in the background, so a big repo never blocks the editor.
+- `1` `2` `3` `4` go to the status, graph, branches and stash (jj: op log)
+  views from any of them.
+
+INSTALL                                                         *rift-install*
+
+Needs Neovim 0.10+, and git and/or jj on your PATH. Optional: snacks.nvim for
+the picker with previews (without it, |vim.ui.select()|), mini.icons or
+nvim-web-devicons for file icons, and the GitHub CLI for |rift-pr| and
+|rift-issues|.
+
+With lazy.nvim, loading it on first use and with some keys to open it (rift
+maps none of its own outside its views): >lua
+
+  {
+    "Nikhil-Paleti/rift",
+    cmd = {
+      "Rift", "RiftPick", "RiftHistory", "RiftLog", "RiftBranches",
+      "RiftStash", "RiftPR", "RiftIssues", "RiftClose",
+    },
+    opts = {},
+    keys = {
+      { "<leader>gs", "<cmd>Rift<cr>", desc = "Status" },
+      { "<leader>gD", "<cmd>RiftPick<cr>", desc = "Diff: pick" },
+      { "<leader>gh", "<cmd>RiftHistory<cr>", desc = "File history" },
+      { "<leader>gl", "<cmd>RiftLog<cr>", desc = "Commit graph" },
+      { "<leader>gb", "<cmd>RiftBranches<cr>", desc = "Branches" },
+    },
+  }
+<
 
 COMMANDS                                                    *rift-commands*
 
@@ -12,11 +60,12 @@ COMMANDS                                                    *rift-commands*
                      or squash / split / move (jj), and the commit editor.
                      See |rift-status|.
 :Rift {rev}          {rev} → working copy (`:Rift @` or `:Rift HEAD` for a
-                     plain working-copy diff).
+                     plain working-copy diff). {rev} is any git revision or
+                     jj revset, like `:Rift trunk()..@`.
 :Rift A..B           A → B, directly.
 :Rift A...B          From the merge base of A and B → B. An omitted side is
                      the working copy.
-:RiftPick            Pick what to compare.
+:RiftPick            Pick what to compare: presets, branches, commits, ranges.
 :RiftHistory [path]  History of a file on this branch (default: the current
                      buffer). `W` widens to all history.
 :RiftLog [revs]      The commit graph of this branch from its merge base with
@@ -32,7 +81,7 @@ COMMANDS                                                    *rift-commands*
 
 LUA                                                              *rift-lua*
 
-require("rift").setup({opts})       See the README for every option.
+require("rift").setup({opts})       See |rift-config|.
 require("rift").open("main...")     Same as :Rift main...
 require("rift").status()            Same as :Rift
 require("rift").log({revs})         Same as :RiftLog
@@ -46,6 +95,83 @@ require("rift").close()
 require("rift").toggle()
 require("rift").action(name)        Run a named action in the current view.
 
+OPTIONS                                                          *rift-config*
+
+The defaults, with a few keys from each keymap: >lua
+
+  require("rift").setup({
+    vcs = "auto",          -- "auto" (jj when .jj exists) | "git" | "jj"
+    picker = "auto",       -- "auto" (prefers snacks) | "snacks" | "select"
+    merge_base = true,     -- branch compares start at the merge base
+    focus = "panel",       -- cursor after opening a file: "panel" | "diff"
+    panel = {
+      position = "left",   -- "left" | "right"
+      width = 38,
+      tree = true,         -- false: a flat list of paths
+      compact_dirs = true, -- single-child folders in one row
+    },
+    git = { untracked = true },  -- show untracked files
+    scope = "branch",      -- "branch" (since the merge base) | "all"
+    scope_fallback = 50,   -- commits shown when there's no trunk
+    log_limit = 300,       -- most commits when widened to all history
+    history_limit = 500,   -- the same, for a file's history
+    max_file_size = 4 * 1024 * 1024,  -- bigger files show a placeholder
+    pr = {
+      gh = "gh",           -- the GitHub CLI
+      remote = nil,        -- fetch PRs from (default: the one gh uses)
+      limit = 50,          -- most PRs or issues in a list (up to 100)
+    },
+    icons = {              -- nil files: mini.icons or nvim-web-devicons
+      files = nil, folder_open = nil, folder_closed = nil,
+    },
+    keymaps = {
+      panel = { ["<CR>"] = "select", q = "close" },
+      diff = { ["<Tab>"] = "next_file" },
+      status = { s = "stage", c = "commit" },
+      status_diff = { ["x s"] = "stage", ["n <leader>s"] = "stage" },
+      conflict = { co = "ours", ["]x"] = "next_conflict" },
+      log = { e = "edit", P = "plan" },
+      branches = { ["<CR>"] = "checkout", P = "push" },
+      shelf = { a = "apply", r = "restore" },
+      pr = { ["]t"] = "next_thread", gx = "browse" },
+      pr_diff = { ["n c"] = "comment", ["x c"] = "comment" },
+      pr_conversation = { c = "comment", q = "close" },
+      issue = { c = "comment", x = "state" },
+    },
+  })
+<
+`shelf` is the stash and op log view. Keys in `status_diff` and `pr_diff` are
+"<mode> <lhs>", with x for visual mode. Set a key to `false` to unmap it. Every
+default key is in lua/rift/config.lua.
+
+DIFF VIEW                                                          *rift-diff*
+
+In the file panel:
+
+  <CR> o l       open the file / fold the folder
+  h              fold the folder
+  <Tab> <S-Tab>  next / previous file
+  p              pick what to compare
+  m              merge base ⇄ direct diff
+  ]r [r          step to a newer / older commit in the range
+  <BS>           back to the whole range, or out of history
+  H              history of this file; W for all of it
+  O              open the whole commit, from history
+  zM zR          fold / unfold all
+  i              tree or flat list
+  gf             edit the file in your previous tab
+  y              copy the path
+  R              refresh
+  !              show or hide what rift ran
+  <leader>b      hide the panel; the same key in the diff shows it
+  q              close
+
+In the diff windows: <Tab> <S-Tab> ]r [r as above, `<leader>e` focuses the
+panel, `<leader>b` shows or hides it, `<leader>p` picks, `<leader>!` shows what
+rift ran and `?` is the help (for Vim's backward search, use `/` then `N`).
+]c and [c stay Vim's next / previous hunk. Your own buffer-local mappings on
+these keys come back when rift closes.
+
 ACTIONS                                                      *rift-actions*
 
 select collapse collapse_all expand_all next_file prev_file next_commit
@@ -54,30 +180,37 @@ refresh goto_file copy_path focus_panel toggle_panel close help
 
 Map them in `keymaps.panel` and `keymaps.diff`, or set a key to false.
 
-STATUS                                                        *rift-status*
-
+STATUS                                                           *rift-status*
 The panel lists Conflicts, Staged, Unstaged and Untracked (git), or the
 working copy @ and its parent @- (jj). A bar along the bottom shows the main
 keys for the window you're in. Keys (`?` lists them, in the diff too):
 
   s   git: stage the file or section     jj: squash into @-
   u   git: unstage                       jj: undo the last operation
-  S   git: stage everything              jj: split into a new change
+  S   git: stage everything              jj: split into a new change before @
   U   git: unstage everything
-  m                                      jj: move into another change
-  x   discard / restore (asks first)
-  c   commit (git: everything tracked when nothing is staged)
+  m   jj: move into another change on the branch, below @ or above it (like
+      the next PR in a stack). Moving up warns first when a change in
+      between touches the same files
+  x   discard / restore (asks first; in jj, u undoes it)
+  c   git: commit (everything tracked when nothing is staged)
+      jj: describe @ and start a new change
   a   git: amend HEAD
   d   git: reword HEAD                   jj: describe @
   n                                      jj: new change on top of @
   C A finish / abort an edit started from the graph
-  t   mark the file (on a section header, all its files) and move down;
-      T clears the marks. s u x (git) or s S m x (jj) then act on every
-      marked file. V over files works the same way.
+  t   mark the file (on a section header, all its files; again unmarks) and
+      move down; T clears the marks
   z   git: stash everything, untracked files too
-  P   push menu (with fetch and pull)
-  F   fetch and pull menu
+  P   push menu (with fetch, and pull in git)
+  F   fetch menu (with pull in git)
+  <CR> on a section header folds or unfolds it
   1 2 3 4  status / graph / branches / stash (jj: op log)
+
+With files marked, s u x (git) or s S m x (jj) act on all of them: `t` on the
+first file, `t` on the fifth, then `S` splits just those two into a new change.
+Using the marks clears them. V over a run of files works the same way, with
+those keys or with `t` to mark the run.
 
 In the diff windows, a visual selection with `s`, `u`, `x` (jj: `S`, `m`)
 moves only the hunks it touches; inside a pure addition or deletion only the
@@ -92,7 +225,8 @@ CONFLICTS                                                  *rift-conflicts*
 
 A conflicted file opens in three panes: ours | the result (your file,
 editable) | theirs. The side panes are worked out from the markers, so the
-rest of the file folds away. In the result pane or the panel:
+rest of the file folds away and a settled conflict loses its highlight. In the
+result pane, or in the panel while a file is conflicted:
 
   co  take ours (jj: side #1) for the conflict the result cursor is on
   ct  take theirs (jj: side #2)
@@ -125,17 +259,25 @@ commit; `<CR>` opens its diff. On a commit:
       (C finishes, A aborts); u undoes the whole pick
   b   new branch (git) / set a bookmark (jj) here
   p   jj: pick commits in right after this one (jj duplicate
-      --insert-after): a hash (fetched first if it's missing), a bookmark
-      for its commits not on trunk or already below, or a revset.
-      git: cherry-pick onto HEAD (p on the HEAD commit)
-  n   jj: new change on top of this one
-  N   jj: new change right after this one, inside the chain
+      --insert-after): a hash (a full one is fetched first if it's
+      missing), a bookmark for its commits not on trunk or already below,
+      or a revset.
+      git: cherry-pick onto HEAD (p on the HEAD commit): a hash, or a
+      branch for its commits HEAD doesn't have
+  n   jj: new change on top of this one, as a branch off it
+  N   jj: new change right after this one, inside the chain: what was above
+      it moves onto the new change
   S   jj: split it (edit it, then select lines and press S in status)
   X   jj: resolve this commit's conflicts in a new change on top
   P   the reorder plan, starting on this commit. See |rift-plan|.
   u   undo (jj: the last operation, or a whole plan · git: the branch's
       last reflog entry, with `git reset --keep`, after asking)
   .   all of these in a menu
+  J K next / previous commit
+  W   this branch ⇄ all history
+  /   show another revset or range
+  F   fetch menu
+  y   copy the commit id
 
 PLAN                                                              *rift-plan*
 
@@ -164,30 +306,45 @@ bin/rift opens Neovim straight into rift: `rift` (status), `rift log [revs]`,
 rest to nvim, and $RIFT_NVIM picks the editor command. It uses your config and
 falls back to loading rift from its own repo. Closing the last rift view quits.
 
-BRANCHES                                                    *rift-branches*
+Put it on your PATH, here from lazy.nvim's copy: >sh
 
-:RiftBranches (or `3`) lists your Local branches (jj: Bookmarks) with their
-upstream and ↑ahead ↓behind, newest first, then the remote branches they
-track and trunk. Other remote branches load only on "Show all remote" (or
-`W`), by name only, so a remote with tens of thousands of branches stays
-fast. Branches the last names refresh (F then n) saw on the remote but whose
-commits aren't here yet are listed too, in a lighter color (RiftUnfetched);
-f fetches one. A fetched remote branch gets ↓ after it when that refresh saw
-the remote at a commit you don't have yet. Under the list is the output log,
-with the selected branch's latest commits to its left on a window 120 columns
-or wider (O goes to the log). The log shows each result, how long it took and the command that ran. <CR> on
-one shows its full output, headed by the exact command line rift ran.
+  ln -s ~/.local/share/nvim/lazy/rift/bin/rift ~/.local/bin/rift
+<
 
-  <CR>  git: switch to it (asks to carry clashing changes over with a stash)
-        jj: start a new change on it
-  e     jj: edit it
+BRANCHES                                                       *rift-branches*
+:RiftBranches (or `3`) lists your branches across the top, with the output log
+under them. On a window 120 columns or wider, the selected branch's latest
+commits show to the left of the log.
+
+git: Local branches with their upstream and ↑ahead ↓behind, newest first, then
+the remote branches they track and trunk. Other remote branches load only on
+"Show all remote" (or `W`), by name only, so a remote with tens of thousands
+of branches stays fast.
+
+jj: two sections. Bookmarks are yours, each with its sync with origin: ✓, ↑1,
+↓2, "local", "untracked" or "deleted". On origin lists the bookmarks you don't
+have, fetched ones first, with how many are fetched in the title. Every row
+shows its change id.
+
+Branches rift knows only by name show in a lighter color (RiftUnfetched); f
+fetches one. A fetched remote branch gets ↓ after it when the last names
+refresh saw the remote at a commit you don't have yet.
+
+  <CR>  git: switch to it (a remote branch gets a tracking local one; asks to
+        carry clashing changes over with a stash)
+        jj: start a new change on it; the log shows the new change id
+  e     jj: edit it · git: switch to it
   n     git: new branch from it · jj: new bookmark at @ (@- when @ is empty)
   R     rename
-  D     delete, after asking (git asks again when it isn't merged; on a
-        remote branch it runs git push --delete)
-  t     git: set / unset the upstream · jj: track / untrack
-  P     push: to the upstream, force with lease (asks), to a new remote
-        branch · jj: jj git push, tracking a new bookmark first
+  D     delete, after asking. git asks again when it isn't merged; on a
+        remote branch it runs git push --delete. jj: the next push deletes
+        it on the remote
+  t     git: set / unset the upstream; on a remote branch, make a local one
+        that tracks it · jj: track / untrack; on origin's side, make it
+        yours, fetching it first
+  P     push menu. git: to the upstream, force with lease (asks), to a new
+        remote branch or to another remote · jj: this bookmark (tracking it
+        first when it's new), every tracked one, or this change as push-…
   f     fetch just this branch, nothing else; on a local branch, the remote
         branch it tracks
   F     fetch menu: F fetches trunk and the branches you track (a few
@@ -195,12 +352,21 @@ one shows its full output, headed by the exact command line rift ran.
         the remote's branch names with no commits and drops deleted ones,
         and it pulls (rebase or fast-forward only). jj: b fetches only the
         current bookmark; names only is W
-  d     diff your work against it
+  d     diff your work against it, from the merge base
   c     its commits you don't have, in the graph, where c cherry-picks
         one (V c several). git: HEAD..branch · jj: ::bookmark ~ ::@
-  O     the output pane; <CR> there shows a command's full output
-  W     show all remote branches, by name only; again for just yours
+  O     go to the output log
+  W     git: show all remote branches, by name only; again for just yours
+        jj: ask the remote for every bookmark name again
   /     search the list (every remote branch once they show); <Esc> clears
+  u     undo
+  y     copy the name
+  <Tab> fold the section
+
+The output log has a line per push, fetch or pull: a spinner while it runs,
+then a short result, how long it took and the command that ran. `<CR>` on one
+shows its full output, headed by the exact command line rift ran, ready to
+paste.
 
 Pushes and fetches run in the background with GIT_TERMINAL_PROMPT=0, so
 they fail instead of waiting for a password: set up a credential helper or
@@ -213,15 +379,16 @@ STASH                                                          *rift-stash*
 `z` stashes everything, `Z` only what's staged.
 
 jj needs no stash, so view 4 is the operation log: the pane shows what each
-operation changed, `r` restores the repo to one (asks; `u` undoes it) and
-`u` undoes the last operation.
+operation changed, `r` restores the repo to one (asks; later operations stay,
+so `u` undoes it) and `u` undoes the last operation.
 
 PR REVIEW                                                        *rift-pr*
 
 :RiftPR opens a pull request in the compare view against its base, with
 review threads under their lines. It uses the GitHub CLI (`gh`): the host
-comes from the repo's remote, so GitHub Enterprise works once you run
-`gh auth login --hostname <host>`. PR commits are fetched into
+comes from the repo's remote, so a GitHub Enterprise repo only talks to its own
+host, and works once you run `gh auth login --hostname <host>` (your company's
+GitHub host). PR commits are fetched into
 refs/rift/pr/ when they're missing. jj repos need to be colocated.
 
 With no number, :RiftPR lists PRs, opening on your open ones, or on the
@@ -248,8 +415,12 @@ In the diff windows:
   C       the PR's conversation (see below)
 
 In the panel: ]t [t, S, C, gx (open in the browser), R (fetch new commits
-and comments). Code comments stay pending until S sends them with the
-review.
+and comments) and 2, the graph of the PR's whole stack: trunk up to its
+branch, and what's built on it. Someone else's branch is fetched first (just
+that one, untracked); a merged or forked PR comes from GitHub's copy.
+
+Code comments stay pending until S sends them with the review. GitHub only
+takes comments on changed lines and the 3 lines around them.
 
 C opens the conversation: the description, comments on the PR itself and
 review summaries, oldest first. There c comments on the PR, r replies
@@ -276,11 +447,25 @@ An issue opens in a window with its description and comments, oldest first.
 c comments on it, r replies quoting the comment under the cursor, x closes
 it as completed or not planned (it asks which) or reopens it, ]] [[
 move between comments, R fetches it again, gx opens it on GitHub, ? lists
-the keys and q closes. An unsent comment is kept when you cancel. Keys live in `keymaps.issue`.
+the keys and q closes. An unsent comment is kept when you cancel. Keys live in
+`keymaps.issue`.
 
 HIGHLIGHTS                                                *rift-highlights*
 
 All groups start with `Rift` and link to standard groups (Added, Removed,
-Changed, Directory, Comment, …), so colorschemes work without changes.
+Changed, Directory, Comment, …), so colorschemes work without changes. You can
+override any of them.
+
+TESTS                                                             *rift-tests*
+
+From a clone of the repo: >sh
+
+  sh tests/run.sh            # needs git; jj tests run when jj is installed
+  sh tests/run.sh history    # only tests with "history" in the name
+  selene lua plugin          # lint (selene.toml, vim.yml)
+<
+The tests build real temporary git and jj repos and drive rift headlessly. CI
+runs them all on every push and pull request, with stable Neovim and the
+latest jj, and fails if one is skipped.
 
  vim:tw=78:ts=8:ft=help:norl:
