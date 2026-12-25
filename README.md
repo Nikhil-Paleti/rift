@@ -1,3 +1,5 @@
+<img src="logo.svg" width="96" alt="rift" />
+
 # rift
 
 See, stage and commit your changes without leaving Neovim, in git and jj. It also has a commit
